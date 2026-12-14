@@ -15,7 +15,9 @@ Phase 3 (the PicoCalc plugged into the Brick, with no other computer).
 ```
 calc/picoterm.bas        the PicoCalc program (PicoMite MMBasic 6.x)
 brick/picoterm.scd       Brick: server setup + serial bridge, inside sclang
+brick/mini.scd           Brick: one-line track grammar (Tidal mini-notation) + sound kit
 brick/picoterm.sh        Brick: start / stop / status / upload / eval / log
+tools/install-brick.sh   push everything to the Brick over adb, with Pmini
 host/picoterm_host.py    Linux host: bridge, test host, uploader; reference protocol implementation
 PROTOCOL.md              the serial protocol
 ```
@@ -37,13 +39,20 @@ The Brick has two USB ports. The PicoCalc's USB-C goes in one (it shows up as
 `/dev/ttyUSB0`; the Brick's kernel has the CH341 driver), and adb can stay on
 the other. BrickCollider has to be running (Tools → BrickCollider).
 
-Install once, from a machine with adb:
+Install or update, from a machine with adb and git:
 
 ```sh
-adb shell mkdir -p /mnt/SDCARD/picoterm
-adb push brick/picoterm.scd brick/picoterm.sh calc/picoterm.bas /mnt/SDCARD/picoterm/
-adb shell chmod +x /mnt/SDCARD/picoterm/picoterm.sh
+tools/install-brick.sh        # pushes to /mnt/SDCARD/picoterm/ and restarts picoterm
 ```
+
+It also fetches the [Pmini](https://github.com/j0py/Pmini) quark (Tidal
+mini-notation for SuperCollider, by j0py, GPL) at a pinned, reviewed commit and
+puts it in `/mnt/SDCARD/picoterm/Extensions/`. picoterm's sclang adds that
+folder with its own `-l` config, so BrickCollider's sclang isn't affected. Pmini
+isn't part of this repo.
+
+BrickCollider's Tools launcher starts picoterm by itself when
+`/mnt/SDCARD/picoterm/picoterm.sh` exists (BrickCollider PR #2).
 
 Then on the Brick (`adb shell`):
 
@@ -78,6 +87,41 @@ adb shell /mnt/SDCARD/picoterm/picoterm.sh upload /mnt/SDCARD/picoterm/picoterm.
 The steps are the same as `--upload` below (Ctrl+C, `AUTOSAVE`, list back and
 compare, `RUN`), done by the bridge itself. It pauses while uploading and
 reconnects when picoterm's heartbeat comes back.
+
+## Live coding with one-line tracks (mini)
+
+Typing SuperCollider on the PicoCalc is slow, so picoterm adds a short
+grammar in the style of Tidal/Strudel. Each line is one track, written in
+[mini-notation](https://tidalcycles.org/docs/reference/mini_notation/) and
+parsed by Pmini. Any line that isn't a mini line is plain SuperCollider, as
+before.
+
+```
+tempo 120                    BPM; one cycle = one bar = 4 beats
+d1 bd ~ sd ~                 drum track d1..d9: sound names
+d2 hh*8 # amp 0.2            options after #
+d3 ~ cp ~ [cp cp]
+bass 0 ~ 3 <5 7>             melodic track named after its sound: scale degrees
+lead2 0 2 4 [7 9] # oct 6    a second lead
+scale minor | root 2         for all melodic tracks
+stop d2 | play d2 | hush     stop / restart / stop all tracks
+tracks | sounds              list them
+set cutoff 0.4               /n_set on BrickCollider's patch (group 1), raw value
+```
+
+- Changes land at the next cycle. Up-arrow history is the quickest way to edit.
+- Sounds (synths, no samples): drums `bd sd hh oh cp rim lt mt ht cb`, where
+  `bd:1`, `bd:2`, ... are variations; notes `bass lead pad pluck bell`.
+- Options: `amp`, `oct`, `cut` (filter Hz), `res`, `rel`, `pan`, `legato`.
+- Mini-notation: `~` rest, `[a b]` group, `a*2` faster, `<a b>` alternate,
+  `[a,b]` together, `a?` sometimes, `bd(3,8)` euclid, `a!2` repeat, `a _` hold.
+  Pmini is lenient: a typo may give an odd rhythm instead of an error.
+- F3 (stop-all) stops the tracks too. `play NAME` restarts one.
+- How it works: `mini.scd` sets sclang's interpreter `preProcessor`. A block
+  made only of mini lines becomes a call to `~ptmRun`. Each track is a `Pdef`
+  (`pt_d1`, `pt_bass`, ...) on its own TempoClock with one-cycle quant.
+- Load measured on the Brick with three tracks (drums, a chord layer and a
+  bass) running next to `bc_perf`: scsynth about 25% (from 19.5%), 0 xruns.
 
 ## Run with a Linux host in between (development bridge)
 

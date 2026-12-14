@@ -240,8 +240,13 @@ upload = { |path, run = true|
 // of the calc's screen. A fresh sclang first clears its own group (it reuses
 // node IDs from 100000).
 s.doWhenBooted({
+	var mini = "/mnt/SDCARD/picoterm/mini.scd";
 	0.5.wait;
 	if(~ptFresh == true) { ~ptFree.value; ~ptFresh = false };
+	// the one-line track grammar, if Pmini is installed (see mini.scd)
+	// a broken mini.scd only turns mini off; the bridge still starts
+	if(\Pmini.asClass.notNil and: { File.exists(mini) }) { try { mini.load } { |e| e.reportError }; s.sync } {
+		"[picoterm] mini off: Pmini not installed".postln };
 	startBridge.();
 	say.("sclang ready, s = Brick scsynth");
 }, 50, {

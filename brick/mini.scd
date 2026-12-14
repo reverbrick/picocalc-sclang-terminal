@@ -1,0 +1,206 @@
+// picoterm mini: Tidal-style one-line tracks, so live coding on the PicoCalc
+// doesn't need full SuperCollider syntax. Needs the Pmini quark (Tidal
+// mini-notation parser, GPL, github.com/j0py/Pmini) on sclang's include path.
+//
+//   d1 bd ~ sd ~               drum track: sound names in mini-notation
+//   d2 hh*8 # amp 0.2          options after #
+//   bass 0 3 <5 7> ~           melodic track: scale degrees, named after its sound
+//   lead2 0 2 4 [7 9] # oct 6  a second lead track
+//   tempo 124 | scale minor | root 2 | hush | stop d2 | play d2 | tracks | sounds
+//   set cutoff 0.4             set a control on BrickCollider's patch (group 1)
+//
+// One cycle = one bar = 4 beats at the tempo. Changes take effect at the next
+// cycle. Anything that isn't a mini line is ordinary SuperCollider.
+(
+var drums = [\bd, \sd, \hh, \oh, \cp, \rim, \lt, \mt, \ht, \cb];
+var insts = (bass: 3, lead: 5, pad: 4, pluck: 5, bell: 6);  // default octaves
+var cmds = [\tempo, \hush, \stop, \play, \scale, \root, \tracks, \sounds, \set];
+var optKeys = (amp: \amp, oct: \octave, cut: \cut, res: \res, rel: \rel, pan: \pan, legato: \legato);
+var isTrack, isMiniLine, err, parseLine, playTrack, defs;
+
+// ---------------------------------------------------------------- sounds
+defs = [
+	SynthDef(\pt_bd, { |out = 0, amp = 0.5, pan = 0, vari = 0|
+		var p = 52 * (1 + (vari * 0.12));
+		var env = EnvGen.ar(Env.perc(0.002, 0.3 + (vari * 0.08)), doneAction: 2);
+		var sig = SinOsc.ar(EnvGen.ar(Env([p * 4, p], [0.035], \exp))) * env;
+		sig = sig + (HPF.ar(WhiteNoise.ar, 3000) * EnvGen.ar(Env.perc(0.0005, 0.008)) * 0.4);
+		Out.ar(out, Pan2.ar((sig * 1.6).tanh * amp, pan));
+	}),
+	SynthDef(\pt_sd, { |out = 0, amp = 0.5, pan = 0, vari = 0|
+		var env = EnvGen.ar(Env.perc(0.001, 0.16 + (vari * 0.05)), doneAction: 2);
+		var tone = SinOsc.ar(185 * (1 + (vari * 0.1))) * EnvGen.ar(Env.perc(0.001, 0.07));
+		var noise = BPF.ar(WhiteNoise.ar, 3200, 0.9) * env * 1.5;
+		Out.ar(out, Pan2.ar((tone * 0.7 + noise) * amp, pan));
+	}),
+	SynthDef(\pt_hh, { |out = 0, amp = 0.5, pan = 0, vari = 0|
+		var env = EnvGen.ar(Env.perc(0.001, 0.035 + (vari * 0.02)), doneAction: 2);
+		Out.ar(out, Pan2.ar(HPF.ar(WhiteNoise.ar, 7500) * env * amp, pan));
+	}),
+	SynthDef(\pt_oh, { |out = 0, amp = 0.5, pan = 0, vari = 0|
+		var env = EnvGen.ar(Env.perc(0.002, 0.28 + (vari * 0.1)), doneAction: 2);
+		Out.ar(out, Pan2.ar(HPF.ar(WhiteNoise.ar, 6500) * env * amp * 0.8, pan));
+	}),
+	SynthDef(\pt_cp, { |out = 0, amp = 0.5, pan = 0, vari = 0|
+		var env = EnvGen.ar(Env([0, 1, 0.25, 1, 0.25, 1, 0], [0.001, 0.009, 0.001, 0.009, 0.001, 0.16 + (vari * 0.05)], -4), doneAction: 2);
+		Out.ar(out, Pan2.ar(BPF.ar(WhiteNoise.ar, 1250, 0.6) * env * amp * 2, pan));
+	}),
+	SynthDef(\pt_rim, { |out = 0, amp = 0.5, pan = 0, vari = 0|
+		var env = EnvGen.ar(Env.perc(0.0005, 0.03), doneAction: 2);
+		var sig = BPF.ar(WhiteNoise.ar + SinOsc.ar(1700 * (1 + (vari * 0.1))), 1700, 0.3) * env;
+		Out.ar(out, Pan2.ar(sig * amp * 1.5, pan));
+	}),
+	SynthDef(\pt_lt, { |out = 0, amp = 0.5, pan = 0, vari = 0|
+		var p = 95 * (1 + (vari * 0.1)), env = EnvGen.ar(Env.perc(0.002, 0.35), doneAction: 2);
+		Out.ar(out, Pan2.ar(SinOsc.ar(EnvGen.ar(Env([p * 1.8, p], [0.06], \exp))) * env * amp, pan));
+	}),
+	SynthDef(\pt_mt, { |out = 0, amp = 0.5, pan = 0, vari = 0|
+		var p = 140 * (1 + (vari * 0.1)), env = EnvGen.ar(Env.perc(0.002, 0.3), doneAction: 2);
+		Out.ar(out, Pan2.ar(SinOsc.ar(EnvGen.ar(Env([p * 1.8, p], [0.05], \exp))) * env * amp, pan));
+	}),
+	SynthDef(\pt_ht, { |out = 0, amp = 0.5, pan = 0, vari = 0|
+		var p = 200 * (1 + (vari * 0.1)), env = EnvGen.ar(Env.perc(0.002, 0.25), doneAction: 2);
+		Out.ar(out, Pan2.ar(SinOsc.ar(EnvGen.ar(Env([p * 1.8, p], [0.04], \exp))) * env * amp, pan));
+	}),
+	SynthDef(\pt_cb, { |out = 0, amp = 0.5, pan = 0, vari = 0|
+		var env = EnvGen.ar(Env.perc(0.001, 0.25), doneAction: 2);
+		var sig = BPF.ar(Pulse.ar([560, 845] * (1 + (vari * 0.05))).sum, 900, 0.5) * env;
+		Out.ar(out, Pan2.ar(sig * amp * 0.8, pan));
+	}),
+	SynthDef(\pt_bass, { |out = 0, freq = 55, amp = 0.5, pan = 0, sustain = 0.2, cut = 900, res = 0.3, rel = 0.05|
+		var env = EnvGen.ar(Env.linen(0.004, sustain, rel), doneAction: 2);
+		var fenv = EnvGen.ar(Env.perc(0.004, sustain + rel));
+		var sig = Saw.ar(freq) + Pulse.ar(freq * 0.5, 0.4, 0.5);
+		sig = RLPF.ar(sig, (cut * (1 + (3 * fenv))).clip(40, 16000), res.linlin(0, 1, 1, 0.08));
+		Out.ar(out, Pan2.ar((sig * env * 0.7).tanh * amp, pan));
+	}),
+	SynthDef(\pt_lead, { |out = 0, freq = 440, amp = 0.5, pan = 0, sustain = 0.2, cut = 2600, res = 0.2, rel = 0.08|
+		var env = EnvGen.ar(Env.linen(0.005, sustain, rel), doneAction: 2);
+		var sig = Saw.ar(freq * [1, 1.006]).sum * 0.5;
+		sig = RLPF.ar(sig, cut.clip(40, 16000), res.linlin(0, 1, 1, 0.08));
+		Out.ar(out, Pan2.ar(sig * env * amp * 0.6, pan));
+	}),
+	SynthDef(\pt_pad, { |out = 0, freq = 220, amp = 0.5, pan = 0, sustain = 1, cut = 1600, res = 0.1, rel = 0.6|
+		var env = EnvGen.ar(Env.linen(0.25, sustain, rel), doneAction: 2);
+		var sig = Saw.ar(freq * [1, 1.004, 0.996, 2.003]).sum * 0.2;
+		sig = RLPF.ar(sig, cut.clip(40, 16000), res.linlin(0, 1, 1, 0.1));
+		Out.ar(out, Pan2.ar(sig * env * amp * 0.6, pan));
+	}),
+	SynthDef(\pt_pluck, { |out = 0, freq = 440, amp = 0.5, pan = 0, cut = 3000, rel = 1.2|
+		var sig = Pluck.ar(WhiteNoise.ar(0.6), Impulse.ar(0), 0.05, freq.reciprocal, rel * 2, 0.35);
+		EnvGen.kr(Env.linen(0, rel * 2, 0.01), doneAction: 2);
+		Out.ar(out, Pan2.ar(LPF.ar(sig, cut.clip(40, 16000)) * amp, pan));
+	}),
+	SynthDef(\pt_bell, { |out = 0, freq = 880, amp = 0.5, pan = 0, rel = 1.5|
+		var env = EnvGen.ar(Env.perc(0.002, rel), doneAction: 2);
+		var mod = SinOsc.ar(freq * 3.5) * freq * 1.5 * env;
+		Out.ar(out, Pan2.ar(SinOsc.ar(freq + mod) * env * amp * 0.5, pan));
+	})
+];
+defs.do(_.add);
+
+// ---------------------------------------------------------------- state
+~ptmClock = ~ptmClock ?? { TempoClock(124 / 240).permanent_(true) };
+~ptmScale = ~ptmScale ? Scale.major;
+~ptmRoot = ~ptmRoot ? 0;
+~ptmTracks = ~ptmTracks ? IdentityDictionary.new;   // name -> line, for `tracks`
+
+err = { |msg| ("ERROR: " ++ msg).postln; "error" };
+
+// d1..d9 (drums); bass, lead, pad, pluck, bell, optionally followed by a digit
+isTrack = { |w|
+	var base = w.select(_.isAlpha);
+	(w.size == 2 and: { w[0] == $d } and: { w[1].isDecDigit })
+	or: { insts[base.asSymbol].notNil and: { w.size == base.size or: { w.drop(base.size).every(_.isDecDigit) } } }
+};
+
+isMiniLine = { |line|
+	var words = line.stripWhiteSpace.split($ ).reject(_.isEmpty);
+	words.notEmpty and: {
+		(isTrack.(words[0]) or: { cmds.includes(words[0].asSymbol) })
+		and: { words.size < 2 or: { words[1] != "=" } }   // `pad = 3` stays SuperCollider
+	}
+};
+
+playTrack = { |name, mini, opts|
+	var key = ("pt_" ++ name).asSymbol, base = name.select(_.isAlpha).asSymbol;
+	var isDrum = name[0] == $d and: { name.size == 2 };
+	var check, pairs;
+	// parse once now, so a typo is reported instead of stopping the track later
+	check = try { var st = Pmini(mini).asStream; 2.do { if(st.next.isNil) { Error("empty").throw } }; true } { false };
+	if(check.not) { err.("can't parse \"" ++ mini ++ "\"") } {
+	pairs = [[\coin, \delta, \dur, \str, \num], Pmini(mini), \amp, 0.4];
+	if(isDrum) {
+		pairs = pairs ++ [
+			\instrument, Pfunc { |e| ("pt_" ++ e.str).asSymbol },
+			\vari, Pfunc { |e| (e.num ? 0).asFloat },
+			\type, Pfunc { |e| if(e.coin.coin and: { drums.includes(e.str.asSymbol) }) { \note } { \rest } }
+		];
+	} {
+		pairs = pairs ++ [
+			\instrument, ("pt_" ++ base).asSymbol,
+			\octave, insts[base],
+			\degree, Pfunc { |e| e.str.asFloat },
+			\scale, Pfunc { ~ptmScale }, \root, Pfunc { ~ptmRoot },
+			\legato, 0.9,
+			\type, Pfunc { |e| if(e.coin.coin and: { e.str.notNil } and: { "-0123456789.".includes(e.str[0]) }) { \note } { \rest } }
+		];
+	};
+	opts.keysValuesDo { |k, v| pairs = pairs ++ [optKeys[k], v] };
+	Pdef(key, Pbind(*pairs)).quant_(1);
+	if(Pdef(key).isPlaying.not) { Pdef(key).play(~ptmClock, quant: 1) };
+	~ptmTracks[name.asSymbol] = mini ++ if(opts.isEmpty) { "" } { " # " ++ opts.asKeyValuePairs.join(" ") };
+	name ++ ": " ++ mini
+	}
+};
+
+parseLine = { |line|
+	var parts = line.split($#), words = parts[0].stripWhiteSpace.split($ ).reject(_.isEmpty);
+	var w = words[0], rest = words.drop(1), opts = (), ow;
+	if(parts.size > 1) {
+		ow = parts[1].stripWhiteSpace.split($ ).reject(_.isEmpty);
+		ow.pairsDo { |k, v| if(optKeys[k.asSymbol].notNil and: { v.notNil }) { opts[k.asSymbol] = v.asFloat } { err.("unknown option " ++ k) } };
+	};
+	case
+	{ isTrack.(w) } {
+		if(rest.isEmpty) { err.("nothing to play: " ++ w ++ " <pattern>") } { playTrack.(w, rest.join(" "), opts) }
+	}
+	{ w == "tempo" } {
+		if(rest.isEmpty) { "tempo " ++ (~ptmClock.tempo * 240).round(0.1) } {
+			~ptmClock.tempo = rest[0].asFloat.clip(20, 300) / 240; "tempo " ++ rest[0]
+		}
+	}
+	{ w == "hush" } { ~ptmTracks.keysDo { |n| Pdef(("pt_" ++ n).asSymbol).stop }; "hush" }
+	{ w == "stop" } { rest.do { |n| Pdef(("pt_" ++ n).asSymbol).stop }; "stopped " ++ rest.join(" ") }
+	{ w == "play" } { rest.do { |n| if(~ptmTracks[n.asSymbol].notNil) { Pdef(("pt_" ++ n).asSymbol).play(~ptmClock, quant: 1) } }; "playing " ++ rest.join(" ") }
+	{ w == "scale" } {
+		var sc = if(rest.notEmpty) { Scale.at(rest[0].asSymbol) } { nil };
+		if(sc.isNil) { err.("scales: major minor dorian phrygian lydian mixolydian majorPentatonic minorPentatonic chromatic ...") } { ~ptmScale = sc; "scale " ++ rest[0] }
+	}
+	{ w == "root" } { ~ptmRoot = (rest[0] ? 0).asFloat; "root " ++ ~ptmRoot }
+	{ w == "tracks" } {
+		~ptmTracks.keys.asArray.sort.do { |n| (n.asString ++ (if(Pdef(("pt_" ++ n).asSymbol).isPlaying) { " " } { " (stopped) " }) ++ ~ptmTracks[n]).postln };
+		~ptmTracks.size.asString ++ " tracks"
+	}
+	{ w == "sounds" } { ("drums: " ++ drums.join(" ")).postln; ("notes: " ++ insts.keys.asArray.sort.join(" ")).postln; "sounds" }
+	{ w == "set" } {
+		if(rest.size < 2) { err.("set NAME VALUE") } {
+			s.sendMsg("/n_set", 1, rest[0].asSymbol, rest[1].asFloat); "set " ++ rest[0] ++ " " ++ rest[1]
+		}
+	}
+};
+
+// Called for every block evaluated in this sclang. A block made only of mini
+// lines (blank lines allowed) becomes a call to ~ptmRun; anything else passes
+// through unchanged.
+~ptmRun = { |code|
+	var res;
+	code.split($\n).do { |line| if(line.stripWhiteSpace.notEmpty) { res = parseLine.(line.stripWhiteSpace) } };
+	res
+};
+thisProcess.interpreter.preProcessor = { |code|
+	var lines = code.split($\n).reject { |l| l.stripWhiteSpace.isEmpty };
+	if(lines.notEmpty and: { lines.every(isMiniLine) }) { "~ptmRun.value(" ++ code.asCompileString ++ ")" } { code }
+};
+"[picoterm] mini ready: d1 bd ~ sd ~ | bass 0 3 5 | sounds".postln;
+)

@@ -22,8 +22,12 @@ start)
     echo "sclang already running"
   else
     : > $D/in; : > $D/sclang.log
+    # own class-library config: adds $HERE/Extensions (Pmini) without touching
+    # BrickCollider's sclang setup
+    mkdir -p "$HERE/Extensions"
+    printf 'includePaths:\n    - %s/Extensions\nexcludePaths:\n    []\npostInlineWarnings: false\n' "$HERE" > $D/sclang_conf.yaml
     start-stop-daemon -S -b -m -p $D/sclang.pid -x /bin/sh -- \
-      -c "exec tail -f $D/in | $SCLANG -u 57130 > $D/sclang.log 2>&1"
+      -c "exec tail -f $D/in | $SCLANG -u 57130 -l $D/sclang_conf.yaml > $D/sclang.log 2>&1"
     i=0; while [ $i -lt 60 ] && ! grep -q "Welcome to SuperCollider" $D/sclang.log; do sleep 0.5; i=$((i+1)); done
   fi
   send "\"$HERE/picoterm.scd\".load"
