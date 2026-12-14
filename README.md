@@ -197,3 +197,9 @@ scrollback, host state). Rows 1–18 are output, row 19 shows key hints, and
 rows 20–25 are the input. Scrolling by copying the screen takes about 700 ms
 on this panel, so the output pane repaints only rows that changed, and only
 once incoming text pauses (or every 500 ms). One text row takes about 10 ms.
+
+## Licence
+
+GPL-3.0-or-later (see [LICENSE](LICENSE)), the same family as SuperCollider
+and the Pmini quark this builds on. Pmini isn't included here; `tools/install-brick.sh`
+fetches it from its own repository.
