@@ -42,92 +42,143 @@ var optKeys = (amp: \amp, oct: \octave, cut: \cut, res: \res, rel: \rel, pan: \p
 	speed: \speed, begin: \begin, end: \end);
 var samplesDir = "/mnt/SDCARD/picoterm/samples", maxBytes = 80e6, maxFiles = 400;
 var bankBuf, scanSamples, loadBanks, wordsOf;
+// bc_picoterm (a BrickCollider patch) mixes the tracks and shows their knobs on the
+// Brick. While it's loaded, group g plays to audio bus 1000 + 2g and reads its knobs
+// from control buses 16000 + 4g; otherwise tracks play straight to the output.
+var groupOf = (bass: 1, lead: 2, pad: 3, pluck: 4, bell: 5), routeKeys, patchFile = "/tmp/brickcollider/patch";
 var isTrack, isMiniLine, err, parseLine, playTrack, defs;
 
 // ---------------------------------------------------------------- sounds
 defs = [
-	SynthDef(\pt_bd, { |out = 0, amp = 0.5, pan = 0, vari = 0|
-		var p = 52 * (1 + (vari * 0.12));
-		var env = EnvGen.ar(Env.perc(0.002, 0.3 + (vari * 0.08)), doneAction: 2);
+	SynthDef(\pt_bd, { |out = 0, amp = 0.5, pan = 0, vari = 0, ext = 0, kb = 16000|
+		// knobs from bc_picoterm (ext = 1): DRUM TUNE and DECAY, 0.5 = as written
+		var k = (In.kr(kb, 2) * ext) + ((1 - ext) * 0.5);
+		var tune = 2 ** ((k[0] - 0.5) * 2), dec = 2 ** ((k[1] - 0.5) * 3);
+		var p = 52 * tune * (1 + (vari * 0.12));
+		var env = EnvGen.ar(Env.perc(0.002, 0.3 + (vari * 0.08)), timeScale: dec, doneAction: 2);
 		var sig = SinOsc.ar(EnvGen.ar(Env([p * 4, p], [0.035], \exp))) * env;
 		sig = sig + (HPF.ar(WhiteNoise.ar, 3000) * EnvGen.ar(Env.perc(0.0005, 0.008)) * 0.4);
 		Out.ar(out, Pan2.ar((sig * 1.6).tanh * amp, pan));
 	}),
-	SynthDef(\pt_sd, { |out = 0, amp = 0.5, pan = 0, vari = 0|
-		var env = EnvGen.ar(Env.perc(0.001, 0.16 + (vari * 0.05)), doneAction: 2);
-		var tone = SinOsc.ar(185 * (1 + (vari * 0.1))) * EnvGen.ar(Env.perc(0.001, 0.07));
-		var noise = BPF.ar(WhiteNoise.ar, 3200, 0.9) * env * 1.5;
+	SynthDef(\pt_sd, { |out = 0, amp = 0.5, pan = 0, vari = 0, ext = 0, kb = 16000|
+		// knobs from bc_picoterm (ext = 1): DRUM TUNE and DECAY, 0.5 = as written
+		var k = (In.kr(kb, 2) * ext) + ((1 - ext) * 0.5);
+		var tune = 2 ** ((k[0] - 0.5) * 2), dec = 2 ** ((k[1] - 0.5) * 3);
+		var env = EnvGen.ar(Env.perc(0.001, 0.16 + (vari * 0.05)), timeScale: dec, doneAction: 2);
+		var tone = SinOsc.ar(185 * tune * (1 + (vari * 0.1))) * EnvGen.ar(Env.perc(0.001, 0.07));
+		var noise = BPF.ar(WhiteNoise.ar, 3200 * tune, 0.9) * env * 1.5;
 		Out.ar(out, Pan2.ar((tone * 0.7 + noise) * amp, pan));
 	}),
-	SynthDef(\pt_hh, { |out = 0, amp = 0.5, pan = 0, vari = 0|
-		var env = EnvGen.ar(Env.perc(0.001, 0.035 + (vari * 0.02)), doneAction: 2);
-		Out.ar(out, Pan2.ar(HPF.ar(WhiteNoise.ar, 7500) * env * amp, pan));
+	SynthDef(\pt_hh, { |out = 0, amp = 0.5, pan = 0, vari = 0, ext = 0, kb = 16000|
+		// knobs from bc_picoterm (ext = 1): DRUM TUNE and DECAY, 0.5 = as written
+		var k = (In.kr(kb, 2) * ext) + ((1 - ext) * 0.5);
+		var tune = 2 ** ((k[0] - 0.5) * 2), dec = 2 ** ((k[1] - 0.5) * 3);
+		var env = EnvGen.ar(Env.perc(0.001, 0.035 + (vari * 0.02)), timeScale: dec, doneAction: 2);
+		Out.ar(out, Pan2.ar(HPF.ar(WhiteNoise.ar, (7500 * tune).min(18000)) * env * amp, pan));
 	}),
-	SynthDef(\pt_oh, { |out = 0, amp = 0.5, pan = 0, vari = 0|
-		var env = EnvGen.ar(Env.perc(0.002, 0.28 + (vari * 0.1)), doneAction: 2);
-		Out.ar(out, Pan2.ar(HPF.ar(WhiteNoise.ar, 6500) * env * amp * 0.8, pan));
+	SynthDef(\pt_oh, { |out = 0, amp = 0.5, pan = 0, vari = 0, ext = 0, kb = 16000|
+		// knobs from bc_picoterm (ext = 1): DRUM TUNE and DECAY, 0.5 = as written
+		var k = (In.kr(kb, 2) * ext) + ((1 - ext) * 0.5);
+		var tune = 2 ** ((k[0] - 0.5) * 2), dec = 2 ** ((k[1] - 0.5) * 3);
+		var env = EnvGen.ar(Env.perc(0.002, 0.28 + (vari * 0.1)), timeScale: dec, doneAction: 2);
+		Out.ar(out, Pan2.ar(HPF.ar(WhiteNoise.ar, (6500 * tune).min(18000)) * env * amp * 0.8, pan));
 	}),
-	SynthDef(\pt_cp, { |out = 0, amp = 0.5, pan = 0, vari = 0|
-		var env = EnvGen.ar(Env([0, 1, 0.25, 1, 0.25, 1, 0], [0.001, 0.009, 0.001, 0.009, 0.001, 0.16 + (vari * 0.05)], -4), doneAction: 2);
-		Out.ar(out, Pan2.ar(BPF.ar(WhiteNoise.ar, 1250, 0.6) * env * amp * 2, pan));
+	SynthDef(\pt_cp, { |out = 0, amp = 0.5, pan = 0, vari = 0, ext = 0, kb = 16000|
+		// knobs from bc_picoterm (ext = 1): DRUM TUNE and DECAY, 0.5 = as written
+		var k = (In.kr(kb, 2) * ext) + ((1 - ext) * 0.5);
+		var tune = 2 ** ((k[0] - 0.5) * 2), dec = 2 ** ((k[1] - 0.5) * 3);
+		var env = EnvGen.ar(Env([0, 1, 0.25, 1, 0.25, 1, 0], [0.001, 0.009, 0.001, 0.009, 0.001, 0.16 + (vari * 0.05)], -4), timeScale: dec, doneAction: 2);
+		Out.ar(out, Pan2.ar(BPF.ar(WhiteNoise.ar, 1250 * tune, 0.6) * env * amp * 2, pan));
 	}),
-	SynthDef(\pt_rim, { |out = 0, amp = 0.5, pan = 0, vari = 0|
-		var env = EnvGen.ar(Env.perc(0.0005, 0.03), doneAction: 2);
-		var sig = BPF.ar(WhiteNoise.ar + SinOsc.ar(1700 * (1 + (vari * 0.1))), 1700, 0.3) * env;
+	SynthDef(\pt_rim, { |out = 0, amp = 0.5, pan = 0, vari = 0, ext = 0, kb = 16000|
+		// knobs from bc_picoterm (ext = 1): DRUM TUNE and DECAY, 0.5 = as written
+		var k = (In.kr(kb, 2) * ext) + ((1 - ext) * 0.5);
+		var tune = 2 ** ((k[0] - 0.5) * 2), dec = 2 ** ((k[1] - 0.5) * 3);
+		var env = EnvGen.ar(Env.perc(0.0005, 0.03), timeScale: dec, doneAction: 2);
+		var sig = BPF.ar(WhiteNoise.ar + SinOsc.ar(1700 * tune * (1 + (vari * 0.1))), 1700 * tune, 0.3) * env;
 		Out.ar(out, Pan2.ar(sig * amp * 1.5, pan));
 	}),
-	SynthDef(\pt_lt, { |out = 0, amp = 0.5, pan = 0, vari = 0|
-		var p = 95 * (1 + (vari * 0.1)), env = EnvGen.ar(Env.perc(0.002, 0.35), doneAction: 2);
+	SynthDef(\pt_lt, { |out = 0, amp = 0.5, pan = 0, vari = 0, ext = 0, kb = 16000|
+		// knobs from bc_picoterm (ext = 1): DRUM TUNE and DECAY, 0.5 = as written
+		var k = (In.kr(kb, 2) * ext) + ((1 - ext) * 0.5);
+		var tune = 2 ** ((k[0] - 0.5) * 2), dec = 2 ** ((k[1] - 0.5) * 3);
+		var p = 95 * tune * (1 + (vari * 0.1)), env = EnvGen.ar(Env.perc(0.002, 0.35), timeScale: dec, doneAction: 2);
 		Out.ar(out, Pan2.ar(SinOsc.ar(EnvGen.ar(Env([p * 1.8, p], [0.06], \exp))) * env * amp, pan));
 	}),
-	SynthDef(\pt_mt, { |out = 0, amp = 0.5, pan = 0, vari = 0|
-		var p = 140 * (1 + (vari * 0.1)), env = EnvGen.ar(Env.perc(0.002, 0.3), doneAction: 2);
+	SynthDef(\pt_mt, { |out = 0, amp = 0.5, pan = 0, vari = 0, ext = 0, kb = 16000|
+		// knobs from bc_picoterm (ext = 1): DRUM TUNE and DECAY, 0.5 = as written
+		var k = (In.kr(kb, 2) * ext) + ((1 - ext) * 0.5);
+		var tune = 2 ** ((k[0] - 0.5) * 2), dec = 2 ** ((k[1] - 0.5) * 3);
+		var p = 140 * tune * (1 + (vari * 0.1)), env = EnvGen.ar(Env.perc(0.002, 0.3), timeScale: dec, doneAction: 2);
 		Out.ar(out, Pan2.ar(SinOsc.ar(EnvGen.ar(Env([p * 1.8, p], [0.05], \exp))) * env * amp, pan));
 	}),
-	SynthDef(\pt_ht, { |out = 0, amp = 0.5, pan = 0, vari = 0|
-		var p = 200 * (1 + (vari * 0.1)), env = EnvGen.ar(Env.perc(0.002, 0.25), doneAction: 2);
+	SynthDef(\pt_ht, { |out = 0, amp = 0.5, pan = 0, vari = 0, ext = 0, kb = 16000|
+		// knobs from bc_picoterm (ext = 1): DRUM TUNE and DECAY, 0.5 = as written
+		var k = (In.kr(kb, 2) * ext) + ((1 - ext) * 0.5);
+		var tune = 2 ** ((k[0] - 0.5) * 2), dec = 2 ** ((k[1] - 0.5) * 3);
+		var p = 200 * tune * (1 + (vari * 0.1)), env = EnvGen.ar(Env.perc(0.002, 0.25), timeScale: dec, doneAction: 2);
 		Out.ar(out, Pan2.ar(SinOsc.ar(EnvGen.ar(Env([p * 1.8, p], [0.04], \exp))) * env * amp, pan));
 	}),
-	SynthDef(\pt_cb, { |out = 0, amp = 0.5, pan = 0, vari = 0|
-		var env = EnvGen.ar(Env.perc(0.001, 0.25), doneAction: 2);
-		var sig = BPF.ar(Pulse.ar([560, 845] * (1 + (vari * 0.05))).sum, 900, 0.5) * env;
+	SynthDef(\pt_cb, { |out = 0, amp = 0.5, pan = 0, vari = 0, ext = 0, kb = 16000|
+		// knobs from bc_picoterm (ext = 1): DRUM TUNE and DECAY, 0.5 = as written
+		var k = (In.kr(kb, 2) * ext) + ((1 - ext) * 0.5);
+		var tune = 2 ** ((k[0] - 0.5) * 2), dec = 2 ** ((k[1] - 0.5) * 3);
+		var env = EnvGen.ar(Env.perc(0.001, 0.25), timeScale: dec, doneAction: 2);
+		var sig = BPF.ar(Pulse.ar([560, 845] * tune * (1 + (vari * 0.05))).sum, 900 * tune, 0.5) * env;
 		Out.ar(out, Pan2.ar(sig * amp * 0.8, pan));
 	}),
-	SynthDef(\pt_bass, { |out = 0, freq = 55, amp = 0.5, pan = 0, sustain = 0.2, cut = 900, res = 0.3, rel = 0.05|
-		var env = EnvGen.ar(Env.linen(0.004, sustain, rel), doneAction: 2);
-		var fenv = EnvGen.ar(Env.perc(0.004, sustain + rel));
+	SynthDef(\pt_bass, { |out = 0, freq = 55, amp = 0.5, pan = 0, sustain = 0.2, cut = 900, res = 0.3, rel = 0.05, ext = 0, kb = 16004|
+		// knobs from bc_picoterm (ext = 1): CUT, RES, REL, 0.5 = as written
+		var k = (In.kr(kb, 3) * ext) + ((1 - ext) * 0.5);
+		var cutK = cut * (2 ** ((k[0] - 0.5) * 6)), resK = (res + k[1] - 0.5).clip(0, 0.95), relK = rel * (2 ** ((k[2] - 0.5) * 4));
+		var env = EnvGen.ar(Env.linen(0.004, sustain, relK), doneAction: 2);
+		var fenv = EnvGen.ar(Env.perc(0.004, sustain + relK));
 		var sig = Saw.ar(freq) + Pulse.ar(freq * 0.5, 0.4, 0.5);
-		sig = RLPF.ar(sig, (cut * (1 + (3 * fenv))).clip(40, 16000), res.linlin(0, 1, 1, 0.08));
+		sig = RLPF.ar(sig, (cutK * (1 + (3 * fenv))).clip(40, 16000), resK.linlin(0, 1, 1, 0.08));
 		Out.ar(out, Pan2.ar((sig * env * 0.7).tanh * amp, pan));
 	}),
-	SynthDef(\pt_lead, { |out = 0, freq = 440, amp = 0.5, pan = 0, sustain = 0.2, cut = 2600, res = 0.2, rel = 0.08|
-		var env = EnvGen.ar(Env.linen(0.005, sustain, rel), doneAction: 2);
+	SynthDef(\pt_lead, { |out = 0, freq = 440, amp = 0.5, pan = 0, sustain = 0.2, cut = 2600, res = 0.2, rel = 0.08, ext = 0, kb = 16004|
+		// knobs from bc_picoterm (ext = 1): CUT, RES, REL, 0.5 = as written
+		var k = (In.kr(kb, 3) * ext) + ((1 - ext) * 0.5);
+		var cutK = cut * (2 ** ((k[0] - 0.5) * 6)), resK = (res + k[1] - 0.5).clip(0, 0.95), relK = rel * (2 ** ((k[2] - 0.5) * 4));
+		var env = EnvGen.ar(Env.linen(0.005, sustain, relK), doneAction: 2);
 		var sig = Saw.ar(freq * [1, 1.006]).sum * 0.5;
-		sig = RLPF.ar(sig, cut.clip(40, 16000), res.linlin(0, 1, 1, 0.08));
+		sig = RLPF.ar(sig, cutK.clip(40, 16000), resK.linlin(0, 1, 1, 0.08));
 		Out.ar(out, Pan2.ar(sig * env * amp * 0.6, pan));
 	}),
-	SynthDef(\pt_pad, { |out = 0, freq = 220, amp = 0.5, pan = 0, sustain = 1, cut = 1600, res = 0.1, rel = 0.6|
-		var env = EnvGen.ar(Env.linen(0.25, sustain, rel), doneAction: 2);
+	SynthDef(\pt_pad, { |out = 0, freq = 220, amp = 0.5, pan = 0, sustain = 1, cut = 1600, res = 0.1, rel = 0.6, ext = 0, kb = 16004|
+		// knobs from bc_picoterm (ext = 1): CUT, RES, REL, 0.5 = as written
+		var k = (In.kr(kb, 3) * ext) + ((1 - ext) * 0.5);
+		var cutK = cut * (2 ** ((k[0] - 0.5) * 6)), resK = (res + k[1] - 0.5).clip(0, 0.95), relK = rel * (2 ** ((k[2] - 0.5) * 4));
+		var env = EnvGen.ar(Env.linen(0.25, sustain, relK), doneAction: 2);
 		var sig = Saw.ar(freq * [1, 1.004, 0.996, 2.003]).sum * 0.2;
-		sig = RLPF.ar(sig, cut.clip(40, 16000), res.linlin(0, 1, 1, 0.1));
+		sig = RLPF.ar(sig, cutK.clip(40, 16000), resK.linlin(0, 1, 1, 0.1));
 		Out.ar(out, Pan2.ar(sig * env * amp * 0.6, pan));
 	}),
-	SynthDef(\pt_pluck, { |out = 0, freq = 440, amp = 0.5, pan = 0, cut = 3000, rel = 1.2|
-		var sig = Pluck.ar(WhiteNoise.ar(0.6), Impulse.ar(0), 0.05, freq.reciprocal, rel * 2, 0.35);
-		EnvGen.kr(Env.linen(0, rel * 2, 0.01), doneAction: 2);
-		Out.ar(out, Pan2.ar(LPF.ar(sig, cut.clip(40, 16000)) * amp, pan));
+	SynthDef(\pt_pluck, { |out = 0, freq = 440, amp = 0.5, pan = 0, cut = 3000, rel = 1.2, ext = 0, kb = 16004|
+		// knobs from bc_picoterm (ext = 1): CUT, RES, REL, 0.5 = as written
+		var k = (In.kr(kb, 3) * ext) + ((1 - ext) * 0.5);
+		var cutK = cut * (2 ** ((k[0] - 0.5) * 6)), relK = rel * (2 ** ((k[2] - 0.5) * 4));
+		var sig = Pluck.ar(WhiteNoise.ar(0.6), Impulse.ar(0), 0.05, freq.reciprocal, relK * 2, 0.35);
+		EnvGen.kr(Env.linen(0, relK * 2, 0.01), doneAction: 2);
+		Out.ar(out, Pan2.ar(LPF.ar(sig, cutK.clip(40, 16000)) * amp, pan));
 	}),
-	SynthDef(\pt_bell, { |out = 0, freq = 880, amp = 0.5, pan = 0, rel = 1.5|
-		var env = EnvGen.ar(Env.perc(0.002, rel), doneAction: 2);
+	SynthDef(\pt_bell, { |out = 0, freq = 880, amp = 0.5, pan = 0, rel = 1.5, ext = 0, kb = 16004|
+		// knobs from bc_picoterm (ext = 1): CUT, RES, REL, 0.5 = as written
+		var k = (In.kr(kb, 3) * ext) + ((1 - ext) * 0.5);
+		var relK = rel * (2 ** ((k[2] - 0.5) * 4));
+		var env = EnvGen.ar(Env.perc(0.002, relK), doneAction: 2);
 		var mod = SinOsc.ar(freq * 3.5) * freq * 1.5 * env;
 		Out.ar(out, Pan2.ar(SinOsc.ar(freq + mod) * env * amp * 0.5, pan));
 	})
 ];
 // sample players: mono and stereo files, PlayBuf from begin to end (0..1)
 defs = defs ++ [1, 2].collect { |nch|
-	SynthDef(("pt_smp" ++ nch).asSymbol, { |out = 0, buf = 0, amp = 0.5, pan = 0, speed = 1, begin = 0, end = 1, cut = 20000, rel = 0.005|
-		var frames = BufFrames.kr(buf), rate = BufRateScale.kr(buf) * speed;
-		var len = (end - begin).abs.max(0.001) * frames / BufSampleRate.kr(buf) / speed.abs.max(0.01);
+	SynthDef(("pt_smp" ++ nch).asSymbol, { |out = 0, buf = 0, amp = 0.5, pan = 0, speed = 1, begin = 0, end = 1, cut = 20000, rel = 0.005, ext = 0, kb = 16000|
+		// DRUM TUNE changes the speed, DRUM DECAY shortens or lengthens (up to the file's end)
+		var k = (In.kr(kb, 2) * ext) + ((1 - ext) * 0.5), sp = speed * (2 ** ((k[0] - 0.5) * 2));
+		var frames = BufFrames.kr(buf), rate = BufRateScale.kr(buf) * sp;
+		var len = (end - begin).abs.max(0.001) * frames / BufSampleRate.kr(buf) / sp.abs.max(0.01) * (2 ** ((k[1] - 0.5) * 3)).min(1);
 		var env = EnvGen.ar(Env([1, 1, 0], [len, rel]), doneAction: 2);
 		var sig = PlayBuf.ar(nch, buf, rate, 1, if(speed < 0, end, begin) * frames, 0);
 		sig = LPF.ar(sig, cut.clip(40, 20000)) * env * amp;
@@ -186,6 +237,25 @@ loadBanks = { |names|
 bankBuf = { |e| var b = ~ptmBanks[e.str.asString.asSymbol]; b !? { b.wrapAt((e.num ? 0).asInteger) } };
 scanSamples.().postln;
 
+// ---------------------------------------------------------------- bc_picoterm routing
+if(~ptmBusesReserved.isNil) {
+	s.audioBusAllocator.reserve(1000, 12, false);
+	s.controlBusAllocator.reserve(16000, 32, false);
+	~ptmBusesReserved = true;
+};
+~ptmRouted = ~ptmRouted ? false;
+routeKeys = { |g| [
+	\out, Pfunc { if(~ptmRouted) { 1000 + (2 * g) } { 0 } },
+	\ext, Pfunc { if(~ptmRouted) { 1 } { 0 } },
+	\kb, 16000 + (4 * g)
+] };
+// once a second: is bc_picoterm the loaded patch, and tell it the bar length
+SkipJack.stop(\ptmRoute);
+SkipJack({
+	~ptmRouted = File.exists(patchFile) and: { File.readAllString(patchFile).stripWhiteSpace == "bc_picoterm" };
+	if(s.serverRunning) { s.sendMsg("/c_set", 16024, ~ptmClock.tempo.reciprocal) };
+}, 1, name: \ptmRoute);
+
 // ---------------------------------------------------------------- state
 ~ptmClock = ~ptmClock ?? { TempoClock(124 / 240).permanent_(true) };
 ~ptmScale = ~ptmScale ? Scale.major;
@@ -225,7 +295,7 @@ playTrack = { |name, mini, opts, muted = false|
 	// parse once now, so a typo is reported instead of stopping the track later
 	check = checkMini.(mini);
 	if(check.not) { err.("can't parse \"" ++ mini ++ "\"") } {
-	pairs = [[\coin, \delta, \dur, \str, \num], Pmini(mini), \amp, 0.4];
+	pairs = [[\coin, \delta, \dur, \str, \num], Pmini(mini), \amp, 0.4] ++ routeKeys.(if(isDrum) { 0 } { groupOf[base] ? 5 });
 	if(isDrum) {
 		loadBanks.(wordsOf.(mini));   // banks load now; the track starts at the next cycle
 		// a sample bank wins over a synth sound of the same name
