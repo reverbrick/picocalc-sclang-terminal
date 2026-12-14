@@ -8,7 +8,8 @@
 //   bass 0 3 <5 7> ~           melodic track: scale degrees, named after its sound
 //   lead2 0 2 4 [7 9] # oct 6  a second lead track
 //   tempo 124 | scale minor | root 2 | hush | stop d2 | play d2 | tracks | sounds
-//   samples                    rescan the samples folder
+//   banks [prefix]             list sample banks on the card, e.g. `banks 8`
+//   samples                    rescan the samples folder, unload all
 //   set cutoff 0.4             set a control on BrickCollider's patch (group 1)
 //
 // One cycle = one bar = 4 beats at the tempo. Changes take effect at the next
@@ -16,11 +17,11 @@
 (
 var drums = [\bd, \sd, \hh, \oh, \cp, \rim, \lt, \mt, \ht, \cb];
 var insts = (bass: 3, lead: 5, pad: 4, pluck: 5, bell: 6);  // default octaves
-var cmds = [\tempo, \hush, \stop, \play, \scale, \root, \tracks, \sounds, \set, \samples];
+var cmds = [\tempo, \hush, \stop, \play, \scale, \root, \tracks, \sounds, \set, \samples, \banks];
 var optKeys = (amp: \amp, oct: \octave, cut: \cut, res: \res, rel: \rel, pan: \pan, legato: \legato,
 	speed: \speed, begin: \begin, end: \end);
-var samplesDir = "/mnt/SDCARD/picoterm/samples", maxBytes = 150e6, maxFiles = 400;
-var bankBuf, loadSamples;
+var samplesDir = "/mnt/SDCARD/picoterm/samples", maxBytes = 80e6, maxFiles = 400;
+var bankBuf, scanSamples, loadBanks, wordsOf;
 var isTrack, isMiniLine, err, parseLine, playTrack, defs;
 
 // ---------------------------------------------------------------- sounds
@@ -116,34 +117,54 @@ defs = defs ++ [1, 2].collect { |nch|
 defs.do(_.add);
 
 // ---------------------------------------------------------------- samples
-// Banks are folders of /mnt/SDCARD/picoterm/samples; files sorted by name,
-// `bank:n` picks file n (wrapping). Loaded into the Brick's scsynth as buffers
-// from picoterm's range (client 1 gets 512-1023), keeping 900 free for
-// BrickCollider's recorder. Capped at maxBytes of files and maxFiles files.
-loadSamples = {
-	var banks = IdentityDictionary.new, total = 0, nfiles = 0, skipped = 0;
+// Banks are folders of /mnt/SDCARD/picoterm/samples (e.g. Tidal's Dirt-Samples);
+// files sorted by name, `bank:n` picks file n (wrapping). Only the folder list
+// is read at start: a bank loads into the Brick's scsynth the first time a
+// track uses it, so the card can hold far more than memory. Buffers come from
+// picoterm's client range (512-1023), keeping 900 free for BrickCollider's
+// recorder. Over maxBytes of files or maxFiles buffers, banks that no playing
+// track uses are unloaded first.
+scanSamples = {
+	var dirs = if(File.exists(samplesDir)) { PathName(samplesDir).folders } { [] };
 	(~ptmBanks ? ()).do { |bufs| bufs.do(_.free) };
+	~ptmBanks = IdentityDictionary.new;      // loaded: name -> [Buffer]
+	~ptmBankFiles = IdentityDictionary.new;  // on the card: name -> [path]
 	if(~ptmReserved.isNil) { s.bufferAllocator.reserve(900, 1, false); ~ptmReserved = true };
-	if(File.exists(samplesDir)) {
-		PathName(samplesDir).folders.sort { |a, b| a.folderName < b.folderName }.do { |f|
-			var files = f.files.select { |p| ["wav", "aif", "aiff", "flac"].includesEqual(p.extension.toLower) }
-				.sort { |a, b| a.fileName < b.fileName };
-			var size = files.collect { |p| File.fileSize(p.fullPath) }.sum;
-			if(files.notEmpty) {
-				if(total + size > maxBytes or: { nfiles + files.size > maxFiles }) { skipped = skipped + 1 } {
-					banks[f.folderName.asSymbol] = files.collect { |p| Buffer.read(s, p.fullPath) };
-					total = total + size; nfiles = nfiles + files.size;
+	dirs.do { |f|
+		var files = f.files.select { |p| ["wav", "aif", "aiff", "flac"].includesEqual(p.extension.toLower) }
+			.sort { |a, b| a.fileName < b.fileName }.collect(_.fullPath);
+		if(files.notEmpty) { ~ptmBankFiles[f.folderName.asSymbol] = files };
+	};
+	"[picoterm] samples: " ++ ~ptmBankFiles.size ++ " banks on the card";
+};
+wordsOf = { |str| str.collect { |c| if(c.isAlphaNum or: { c == $_ }) { c } { $  } }.split($ ).reject(_.isEmpty).collect(_.asSymbol) };
+loadBanks = { |names|
+	var inUse = Set.new, bytes, count, size;
+	~ptmTracks.keysValuesDo { |n, str| if(Pdef(("pt_" ++ n).asSymbol).isPlaying) { inUse.addAll(wordsOf.(str)) } };
+	inUse.addAll(names);
+	names.do { |name|
+		var files = ~ptmBankFiles[name];
+		if(files.notNil and: { ~ptmBanks[name].isNil }) {
+			size = files.collect { |p| File.fileSize(p) }.sum;
+			bytes = { ~ptmBanks.values.collect { |b| b.collect { |x| x.path !? { File.fileSize(x.path) } ? 0 }.sum }.sum };
+			count = { ~ptmBanks.values.collect(_.size).sum };
+			// make room: unload banks no playing track uses
+			~ptmBanks.keys.asArray.do { |k|
+				if((bytes.() + size > maxBytes or: { count.() + files.size > maxFiles }) and: { inUse.includes(k).not }) {
+					~ptmBanks[k].do(_.free); ~ptmBanks.removeAt(k)
 				}
+			};
+			if(bytes.() + size > maxBytes or: { count.() + files.size > maxFiles }) {
+				err.("no room for " ++ name ++ ": stop some tracks or `samples`")
+			} {
+				~ptmBanks[name] = files.collect { |p| Buffer.read(s, p) };
 			}
 		}
-	};
-	~ptmBanks = banks;
-	("[picoterm] samples: " ++ banks.size ++ " banks, " ++ nfiles ++ " files, "
-		++ (total / 1e6).round(0.1) ++ " MB" ++ if(skipped > 0) { ", " ++ skipped ++ " banks skipped (over the limit)" } { "" }).postln;
+	}
 };
-// the buffer for a step's sound, or nil if it isn't a sample bank
-bankBuf = { |e| var b = ~ptmBanks !? { ~ptmBanks[e.str.asString.asSymbol] }; b !? { b.wrapAt((e.num ? 0).asInteger) } };
-loadSamples.();
+// the buffer for a step's sound, or nil if it isn't a loaded sample bank
+bankBuf = { |e| var b = ~ptmBanks[e.str.asString.asSymbol]; b !? { b.wrapAt((e.num ? 0).asInteger) } };
+scanSamples.().postln;
 
 // ---------------------------------------------------------------- state
 ~ptmClock = ~ptmClock ?? { TempoClock(124 / 240).permanent_(true) };
@@ -177,6 +198,7 @@ playTrack = { |name, mini, opts|
 	if(check.not) { err.("can't parse \"" ++ mini ++ "\"") } {
 	pairs = [[\coin, \delta, \dur, \str, \num], Pmini(mini), \amp, 0.4];
 	if(isDrum) {
+		loadBanks.(wordsOf.(mini));   // banks load now; the track starts at the next cycle
 		// a sample bank wins over a synth sound of the same name
 		pairs = pairs ++ [
 			\instrument, Pfunc { |e| var b = bankBuf.(e);
@@ -234,10 +256,15 @@ parseLine = { |line|
 	{ w == "sounds" } {
 		("drums: " ++ drums.join(" ")).postln;
 		("notes: " ++ insts.keys.asArray.sort.join(" ")).postln;
-		("samples: " ++ ~ptmBanks.keys.asArray.sort.collect { |k| k.asString ++ "(" ++ ~ptmBanks[k].size ++ ")" }.join(" ")).postln;
-		"sounds"
+		("loaded: " ++ ~ptmBanks.keys.asArray.sort.collect { |k| k.asString ++ "(" ++ ~ptmBanks[k].size ++ ")" }.join(" ")).postln;
+		~ptmBankFiles.size.asString ++ " banks on the card: banks [prefix]"
 	}
-	{ w == "samples" } { loadSamples.(); "samples reloaded" }
+	{ w == "banks" } {
+		var names = ~ptmBankFiles.keys.asArray.sort.select { |k| k.asString.beginsWith(rest[0] ? "") };
+		names.collect { |k| k.asString ++ "(" ++ ~ptmBankFiles[k].size ++ ")" }.join(" ").postln;
+		names.size.asString ++ " banks"
+	}
+	{ w == "samples" } { var r = scanSamples.(); ~ptmTracks.keysValuesDo { |n, str| if(Pdef(("pt_" ++ n).asSymbol).isPlaying) { loadBanks.(wordsOf.(str)) } }; r }
 	{ w == "set" } {
 		if(rest.size < 2) { err.("set NAME VALUE") } {
 			s.sendMsg("/n_set", 1, rest[0].asSymbol, rest[1].asFloat); "set " ++ rest[0] ++ " " ++ rest[1]

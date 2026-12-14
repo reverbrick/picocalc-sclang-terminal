@@ -18,7 +18,8 @@ brick/picoterm.scd       Brick: server setup + serial bridge, inside sclang
 brick/mini.scd           Brick: one-line track grammar (Tidal mini-notation) + sound kit
 brick/picoterm.sh        Brick: start / stop / status / upload / eval / log
 tools/install-brick.sh   push everything to the Brick over adb, with Pmini
-tools/push-samples.sh    copy sample banks to the Brick and reload them
+tools/push-samples.sh    copy your own sample banks to the Brick and rescan
+tools/install-dirt-samples.sh  put Tidal's Dirt-Samples on the Brick's card
 host/picoterm_host.py    Linux host: bridge, test host, uploader; reference protocol implementation
 PROTOCOL.md              the serial protocol
 ```
@@ -126,31 +127,38 @@ Drum tracks also play samples, Tidal/SuperDirt style: each folder in
 `/mnt/SDCARD/picoterm/samples/` is a bank, and `bank:n` plays its n-th file
 in name order (wrapping). A bank wins over a synth sound with the same name.
 
+Tidal's own library, [Dirt-Samples](https://github.com/tidalcycles/Dirt-Samples)
+(218 banks, 226 MB), goes on the card with one command. It's fetched at a
+pinned commit and never stored in this repo:
+
 ```sh
-tools/push-samples.sh ~/samples          # every bank folder inside ~/samples
-tools/push-samples.sh ~/samples/808      # just the 808 bank
+tools/install-dirt-samples.sh            # about 40 s over adb
+tools/push-samples.sh ~/samples          # your own banks: every folder inside
+tools/push-samples.sh ~/samples/mykit    # or just one bank
 ```
 
 ```
-d1 808 ~ 808:3 [808:5 808:5]
-d2 break:2 # speed 0.5 begin 0.25
-samples                      rescan after copying files by other means
-sounds                       lists synths and banks with their file counts
+d1 bd*2 [~ bd] sn:3 ~
+d2 hh*8 # amp 0.3
+d3 808 ~ 808:3 [808:5 808:5]
+d4 breaks125 # speed 0.5 begin 0.25
+banks 80                     list banks starting with "80" (with file counts)
+sounds                       synths, loaded banks, how many are on the card
+samples                      rescan the card after copying, unload all
 ```
 
+- With Dirt-Samples installed, `bd sd hh cp lt mt ht cb` are its banks;
+  `oh` and `rim` stay synths. Tidal names such as `sn`, `arpy`, `808`,
+  `jvbass`, `breaks125` work as in Tidal.
+- Banks load lazily: only the folder list is read at start, and a bank loads
+  into the Brick's scsynth when a track first uses it, ready by the next cycle.
+  At most 80 MB of files / 400 files are loaded at once. To make room, banks
+  that no playing track uses are unloaded first.
 - Formats: WAV, AIFF, FLAC; mono or stereo; any sample rate.
-- Samples load into the Brick's scsynth as buffers from picoterm's range
-  (512–1023), keeping 900 free for BrickCollider's recorder. Loading stops at
-  150 MB of files or 400 files, and the rest is skipped with a message.
-  16-bit files take about twice their size in memory.
-- Measured with a 16th-note sample track next to `bc_perf`: 0 xruns in 30 s,
-  and scsynth's load unchanged at about 25%. One xrun was seen once, while a
-  track was being started.
-- How it works: `mini.scd` sets sclang's interpreter `preProcessor`. A block
-  made only of mini lines becomes a call to `~ptmRun`. Each track is a `Pdef`
-  (`pt_d1`, `pt_bass`, ...) on its own TempoClock with one-cycle quant.
-- Load measured on the Brick with three tracks (drums, a chord layer and a
-  bass) running next to `bc_perf`: scsynth about 25% (from 19.5%), 0 xruns.
+- Buffers come from picoterm's range (512–1023), keeping 900 free for
+  BrickCollider's recorder.
+- Measured on the Brick with three sample tracks (5 banks, 97 files) next to
+  `bc_perf`: scsynth about 30%, 0 xruns.
 
 ## Run with a Linux host in between (development bridge)
 
