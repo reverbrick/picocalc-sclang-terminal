@@ -3,10 +3,12 @@
 // mini-notation parser, GPL, github.com/j0py/Pmini) on sclang's include path.
 //
 //   d1 bd ~ sd ~               drum track: sound names in mini-notation
+//   d2 808 808:3 ~ 808:5       sample banks from /mnt/SDCARD/picoterm/samples/<bank>/
 //   d2 hh*8 # amp 0.2          options after #
 //   bass 0 3 <5 7> ~           melodic track: scale degrees, named after its sound
 //   lead2 0 2 4 [7 9] # oct 6  a second lead track
 //   tempo 124 | scale minor | root 2 | hush | stop d2 | play d2 | tracks | sounds
+//   samples                    rescan the samples folder
 //   set cutoff 0.4             set a control on BrickCollider's patch (group 1)
 //
 // One cycle = one bar = 4 beats at the tempo. Changes take effect at the next
@@ -14,8 +16,11 @@
 (
 var drums = [\bd, \sd, \hh, \oh, \cp, \rim, \lt, \mt, \ht, \cb];
 var insts = (bass: 3, lead: 5, pad: 4, pluck: 5, bell: 6);  // default octaves
-var cmds = [\tempo, \hush, \stop, \play, \scale, \root, \tracks, \sounds, \set];
-var optKeys = (amp: \amp, oct: \octave, cut: \cut, res: \res, rel: \rel, pan: \pan, legato: \legato);
+var cmds = [\tempo, \hush, \stop, \play, \scale, \root, \tracks, \sounds, \set, \samples];
+var optKeys = (amp: \amp, oct: \octave, cut: \cut, res: \res, rel: \rel, pan: \pan, legato: \legato,
+	speed: \speed, begin: \begin, end: \end);
+var samplesDir = "/mnt/SDCARD/picoterm/samples", maxBytes = 150e6, maxFiles = 400;
+var bankBuf, loadSamples;
 var isTrack, isMiniLine, err, parseLine, playTrack, defs;
 
 // ---------------------------------------------------------------- sounds
@@ -97,7 +102,48 @@ defs = [
 		Out.ar(out, Pan2.ar(SinOsc.ar(freq + mod) * env * amp * 0.5, pan));
 	})
 ];
+// sample players: mono and stereo files, PlayBuf from begin to end (0..1)
+defs = defs ++ [1, 2].collect { |nch|
+	SynthDef(("pt_smp" ++ nch).asSymbol, { |out = 0, buf = 0, amp = 0.5, pan = 0, speed = 1, begin = 0, end = 1, cut = 20000, rel = 0.005|
+		var frames = BufFrames.kr(buf), rate = BufRateScale.kr(buf) * speed;
+		var len = (end - begin).abs.max(0.001) * frames / BufSampleRate.kr(buf) / speed.abs.max(0.01);
+		var env = EnvGen.ar(Env([1, 1, 0], [len, rel]), doneAction: 2);
+		var sig = PlayBuf.ar(nch, buf, rate, 1, if(speed < 0, end, begin) * frames, 0);
+		sig = LPF.ar(sig, cut.clip(40, 20000)) * env * amp;
+		Out.ar(out, if(nch == 1) { Pan2.ar(sig, pan) } { Balance2.ar(sig[0], sig[1], pan) });
+	})
+};
 defs.do(_.add);
+
+// ---------------------------------------------------------------- samples
+// Banks are folders of /mnt/SDCARD/picoterm/samples; files sorted by name,
+// `bank:n` picks file n (wrapping). Loaded into the Brick's scsynth as buffers
+// from picoterm's range (client 1 gets 512-1023), keeping 900 free for
+// BrickCollider's recorder. Capped at maxBytes of files and maxFiles files.
+loadSamples = {
+	var banks = IdentityDictionary.new, total = 0, nfiles = 0, skipped = 0;
+	(~ptmBanks ? ()).do { |bufs| bufs.do(_.free) };
+	if(~ptmReserved.isNil) { s.bufferAllocator.reserve(900, 1, false); ~ptmReserved = true };
+	if(File.exists(samplesDir)) {
+		PathName(samplesDir).folders.sort { |a, b| a.folderName < b.folderName }.do { |f|
+			var files = f.files.select { |p| ["wav", "aif", "aiff", "flac"].includesEqual(p.extension.toLower) }
+				.sort { |a, b| a.fileName < b.fileName };
+			var size = files.collect { |p| File.fileSize(p.fullPath) }.sum;
+			if(files.notEmpty) {
+				if(total + size > maxBytes or: { nfiles + files.size > maxFiles }) { skipped = skipped + 1 } {
+					banks[f.folderName.asSymbol] = files.collect { |p| Buffer.read(s, p.fullPath) };
+					total = total + size; nfiles = nfiles + files.size;
+				}
+			}
+		}
+	};
+	~ptmBanks = banks;
+	("[picoterm] samples: " ++ banks.size ++ " banks, " ++ nfiles ++ " files, "
+		++ (total / 1e6).round(0.1) ++ " MB" ++ if(skipped > 0) { ", " ++ skipped ++ " banks skipped (over the limit)" } { "" }).postln;
+};
+// the buffer for a step's sound, or nil if it isn't a sample bank
+bankBuf = { |e| var b = ~ptmBanks !? { ~ptmBanks[e.str.asString.asSymbol] }; b !? { b.wrapAt((e.num ? 0).asInteger) } };
+loadSamples.();
 
 // ---------------------------------------------------------------- state
 ~ptmClock = ~ptmClock ?? { TempoClock(124 / 240).permanent_(true) };
@@ -131,10 +177,13 @@ playTrack = { |name, mini, opts|
 	if(check.not) { err.("can't parse \"" ++ mini ++ "\"") } {
 	pairs = [[\coin, \delta, \dur, \str, \num], Pmini(mini), \amp, 0.4];
 	if(isDrum) {
+		// a sample bank wins over a synth sound of the same name
 		pairs = pairs ++ [
-			\instrument, Pfunc { |e| ("pt_" ++ e.str).asSymbol },
+			\instrument, Pfunc { |e| var b = bankBuf.(e);
+				if(b.notNil) { if(b.numChannels == 2) { \pt_smp2 } { \pt_smp1 } } { ("pt_" ++ e.str).asSymbol } },
+			\buf, Pfunc { |e| var b = bankBuf.(e); if(b.notNil) { b.bufnum } { 0 } },
 			\vari, Pfunc { |e| (e.num ? 0).asFloat },
-			\type, Pfunc { |e| if(e.coin.coin and: { drums.includes(e.str.asSymbol) }) { \note } { \rest } }
+			\type, Pfunc { |e| if(e.coin.coin and: { bankBuf.(e).notNil or: { drums.includes(e.str.asString.asSymbol) } }) { \note } { \rest } }
 		];
 	} {
 		pairs = pairs ++ [
@@ -182,7 +231,13 @@ parseLine = { |line|
 		~ptmTracks.keys.asArray.sort.do { |n| (n.asString ++ (if(Pdef(("pt_" ++ n).asSymbol).isPlaying) { " " } { " (stopped) " }) ++ ~ptmTracks[n]).postln };
 		~ptmTracks.size.asString ++ " tracks"
 	}
-	{ w == "sounds" } { ("drums: " ++ drums.join(" ")).postln; ("notes: " ++ insts.keys.asArray.sort.join(" ")).postln; "sounds" }
+	{ w == "sounds" } {
+		("drums: " ++ drums.join(" ")).postln;
+		("notes: " ++ insts.keys.asArray.sort.join(" ")).postln;
+		("samples: " ++ ~ptmBanks.keys.asArray.sort.collect { |k| k.asString ++ "(" ++ ~ptmBanks[k].size ++ ")" }.join(" ")).postln;
+		"sounds"
+	}
+	{ w == "samples" } { loadSamples.(); "samples reloaded" }
 	{ w == "set" } {
 		if(rest.size < 2) { err.("set NAME VALUE") } {
 			s.sendMsg("/n_set", 1, rest[0].asSymbol, rest[1].asFloat); "set " ++ rest[0] ++ " " ++ rest[1]

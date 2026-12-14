@@ -18,6 +18,7 @@ brick/picoterm.scd       Brick: server setup + serial bridge, inside sclang
 brick/mini.scd           Brick: one-line track grammar (Tidal mini-notation) + sound kit
 brick/picoterm.sh        Brick: start / stop / status / upload / eval / log
 tools/install-brick.sh   push everything to the Brick over adb, with Pmini
+tools/push-samples.sh    copy sample banks to the Brick and reload them
 host/picoterm_host.py    Linux host: bridge, test host, uploader; reference protocol implementation
 PROTOCOL.md              the serial protocol
 ```
@@ -112,11 +113,39 @@ set cutoff 0.4               /n_set on BrickCollider's patch (group 1), raw valu
 - Changes land at the next cycle. Up-arrow history is the quickest way to edit.
 - Sounds (synths, no samples): drums `bd sd hh oh cp rim lt mt ht cb`, where
   `bd:1`, `bd:2`, ... are variations; notes `bass lead pad pluck bell`.
-- Options: `amp`, `oct`, `cut` (filter Hz), `res`, `rel`, `pan`, `legato`.
+- Options: `amp`, `oct`, `cut` (filter Hz), `res`, `rel`, `pan`, `legato`;
+  for samples also `speed` (negative plays backwards), `begin`, `end` (0–1).
 - Mini-notation: `~` rest, `[a b]` group, `a*2` faster, `<a b>` alternate,
   `[a,b]` together, `a?` sometimes, `bd(3,8)` euclid, `a!2` repeat, `a _` hold.
   Pmini is lenient: a typo may give an odd rhythm instead of an error.
 - F3 (stop-all) stops the tracks too. `play NAME` restarts one.
+
+### Samples
+
+Drum tracks also play samples, Tidal/SuperDirt style: each folder in
+`/mnt/SDCARD/picoterm/samples/` is a bank, and `bank:n` plays its n-th file
+in name order (wrapping). A bank wins over a synth sound with the same name.
+
+```sh
+tools/push-samples.sh ~/samples          # every bank folder inside ~/samples
+tools/push-samples.sh ~/samples/808      # just the 808 bank
+```
+
+```
+d1 808 ~ 808:3 [808:5 808:5]
+d2 break:2 # speed 0.5 begin 0.25
+samples                      rescan after copying files by other means
+sounds                       lists synths and banks with their file counts
+```
+
+- Formats: WAV, AIFF, FLAC; mono or stereo; any sample rate.
+- Samples load into the Brick's scsynth as buffers from picoterm's range
+  (512–1023), keeping 900 free for BrickCollider's recorder. Loading stops at
+  150 MB of files or 400 files, and the rest is skipped with a message.
+  16-bit files take about twice their size in memory.
+- Measured with a 16th-note sample track next to `bc_perf`: 0 xruns in 30 s,
+  and scsynth's load unchanged at about 25%. One xrun was seen once, while a
+  track was being started.
 - How it works: `mini.scd` sets sclang's interpreter `preProcessor`. A block
   made only of mini lines becomes a call to `~ptmRun`. Each track is a `Pdef`
   (`pt_d1`, `pt_bass`, ...) on its own TempoClock with one-cycle quant.
