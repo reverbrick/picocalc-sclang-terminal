@@ -1,0 +1,251 @@
+// picoterm on the Brick: server setup and the serial bridge, inside the
+// picoterm sclang daemon (started by picoterm.sh, stdout -> /tmp/picoterm/sclang.log).
+//
+// The bridge reads frames from the PicoCalc on /dev/ttyUSB0 (CH340), evaluates
+// code blocks the way sclang's terminal does, and forwards sclang's output by
+// following its own log file. Protocol: PROTOCOL.md. Stop-all (CmdPeriod)
+// empties every TempoClock's queue, so the bridge's routine is restarted after
+// each one (see startBridge).
+//
+// Control (append to /tmp/picoterm/in, or via picoterm.sh):
+//   ~pt[\upload].("/path/picoterm.bas")   load a program into the PicoCalc and RUN it
+//   ~pt[\stop].value                       stop the bridge
+//   ~pt[\status].value                     post link state
+(
+var dev = "/dev/ttyUSB0", logPath = "/tmp/picoterm/sclang.log", ready = "__picoterm_ready__";
+var clock, port, up = false, lastHB = -100, acks = 0, skipAcks = 0, paused = false;
+var queue = List.new, awaiting = false, sentAt = 0, logPos = 0, rest = "", frame = nil, raw = "";
+var ticks = 0, lastOpen = -100, task, say, open, sendFrame, clean, enqueue, handle, evalCode;
+var pollSerial, pollLog, pump, upload, startBridge, runTask;
+
+// ---------------------------------------------------------------- server
+// Same setup as the development bridge (host/picoterm_host.py, INIT):
+// client 1 of BrickCollider's scsynth, own default group at the head of the
+// root group (before bc_master), and stop-all that frees only that group.
+if(Server.default.name != \brick) {
+	Server.default = s = Server.remote(\brick, NetAddr("127.0.0.1", 57110),
+		ServerOptions.new.initialNodeID_(100000).maxLogins_(2));
+	CmdPeriod.freeServers = false;
+	~ptFree = { s.defaultGroup.freeAll };
+	CmdPeriod.add(~ptFree);
+	~ptFresh = true;
+};
+
+// ---------------------------------------------------------------- bridge
+if(~pt.notNil) { ~pt[\stop].value };
+
+say = { |msg| ("[picoterm] " ++ msg).postln };
+
+open = {
+	if(port.notNil) { try { port.close } };
+	port = try { SerialPort(dev, 115200, crtscts: false) } { nil };
+	lastOpen = Main.elapsedTime;
+	port.notNil
+};
+
+sendFrame = { |payload| port.putAll([30] ++ payload.ascii ++ [31]) };
+
+// printable ASCII only; never RS, US or Ctrl+C
+clean = { |line|
+	line.replace("\t", "  ").collect { |c| if(c.ascii >= 32 and: { c.ascii <= 126 }) { c } { $? } }
+};
+
+enqueue = { |line|
+	var s = clean.(line), i = 0;
+	while { i < s.size } { queue.add(s.copyRange(i, min(i + 199, s.size - 1))); i = i + 200 };
+	while { queue.size > 100 } { queue.removeAt(0) };
+};
+
+evalCode = { |code|
+	// AppClock, not the bridge's clock: an error in user code can't stop the bridge
+	{
+		thisProcess.interpreter.cmdLine = code;
+		thisProcess.interpreter.interpretPrintCmdLine;
+	}.defer;
+};
+
+handle = { |f|
+	var kind = f[0], body = f.copyToEnd(1);
+	case
+	{ kind == $H } {
+		lastHB = Main.elapsedTime;
+		if(up.not) { up = true; say.("link up: " ++ body) };
+		skipAcks = skipAcks + 1;  // the calc ACKs every frame, this one included
+		sendFrame.("Sbrick");
+	}
+	{ kind == $C } {
+		// every block received, for debugging (not shown on the calc)
+		File.use("/tmp/picoterm/frames.log", "a", { |f| f.write(Date.getDate.stamp ++ " " ++ body.cs ++ "\n") });
+		evalCode.(body);
+	}
+	{ kind == $B } { up = false; say.("link down: picoterm ended") };
+};
+
+pollSerial = {
+	var b, n = 0;
+	if(port.isNil) {
+		if(Main.elapsedTime - lastOpen > 2) { open.() };
+	} {
+		while { n < 2048 and: { (b = port.next).notNil } } {
+			n = n + 1;
+			if(frame.notNil) {
+				case
+				{ b == 31 } { handle.(frame); frame = nil }
+				{ b == 30 } { frame = "" }
+				{ if(frame.size < 2000) { frame = frame ++ b.asAscii } };
+			} {
+				case
+				{ b == 30 } { frame = "" }
+				{ b == 6 } { if(skipAcks > 0) { skipAcks = skipAcks - 1 } { acks = acks + 1 } }
+				{ b == 10 or: { b == 13 } } { raw = "" }
+				{
+					raw = raw ++ b.asAscii;
+					// unframed text: the MMBasic console, picoterm isn't running
+					if(up and: { raw.beginsWith(">") or: { raw.beginsWith("Error") } }) {
+						up = false; say.("link down: MMBasic prompt");
+					};
+				};
+			};
+		};
+	};
+	if(up and: { Main.elapsedTime - lastHB > 5 }) { up = false; say.("link down: no heartbeat") };
+};
+
+pollLog = {
+	var size = File.fileSize(logPath) ? 0, f, str, i, line;
+	if(size < logPos) { logPos = 0 };
+	if(size > logPos) {
+		f = File(logPath, "r");
+		f.seek(logPos, 0);
+		str = String.newClear(size - logPos);
+		f.read(str);
+		f.close;
+		logPos = size;
+		rest = rest ++ str;
+		while { (i = rest.indexOf($\n)).notNil } {
+			line = rest.copyRange(0, i - 1).reject { |c| c == $\r };
+			rest = rest.copyToEnd(i + 1);
+			if(line.size > 0 and: { line.contains(ready).not } and: { line.beginsWith("sc3>").not }) {
+				enqueue.(line);
+			};
+		};
+	};
+};
+
+// one frame in flight: wait for the calc's ACK (or 2 s) before the next
+pump = {
+	if(awaiting and: { acks > 0 or: { Main.elapsedTime - sentAt > 2 } }) { awaiting = false };
+	if(awaiting.not and: { up } and: { port.notNil } and: { queue.notEmpty }) {
+		acks = 0;
+		sendFrame.("O" ++ queue.removeAt(0));
+		awaiting = true; sentAt = Main.elapsedTime;
+	};
+};
+
+runTask = {
+	task.stop;
+	awaiting = false;
+	task = Routine {
+		loop {
+			ticks = ticks + 1;
+			if(paused.not) {
+				try { pollSerial.() } { |e| e.reportError; port = nil };
+				try { pollLog.(); pump.() } { |e| e.reportError };
+			};
+			0.01.wait;
+		}
+	}.play(clock);
+};
+
+startBridge = {
+	clock = TempoClock.new(1).permanent_(true);
+	logPos = File.fileSize(logPath) ? 0;
+	open.();
+	runTask.();
+	// Stop-all empties every TempoClock's queue, permanent ones included, so
+	// the bridge's routine is gone after F3. CmdPeriod clears SystemClock before
+	// running its hooks, so a restart scheduled here survives.
+	if(~ptRearm.notNil) { CmdPeriod.remove(~ptRearm) };
+	~ptRearm = { SystemClock.sched(0.05, { if(paused.not) { runTask.() }; nil }) };
+	CmdPeriod.add(~ptRearm);
+	say.("bridge on " ++ dev ++ if(port.isNil) { " (not connected yet)" } { "" });
+};
+
+// ---------------------------------------------------------------- upload
+// Same steps as host/picoterm_host.py --upload: Ctrl+C, AUTOSAVE, lines 30 ms
+// apart, Ctrl+Z, LIST ALL compared with the file, then RUN.
+upload = { |path, run = true|
+	Routine {
+		var lines, got, want, norm, drain, err = nil, out, i, putStr;
+		putStr = { |str| port.putAll(str.ascii) };
+		drain = { |secs, until|
+			var bytes = List.new, t = Main.elapsedTime, b, tail, done = false;
+			while { done.not and: { Main.elapsedTime - t < secs } } {
+				b = port.next;
+				if(b.notNil) {
+					bytes.add(b);
+					if(until.notNil and: { bytes.size >= until.size }) {
+						tail = bytes.copyRange(bytes.size - until.size, bytes.size - 1);
+						done = tail.collect(_.asAscii).join == until;
+					};
+				} { 0.005.wait };
+			};
+			bytes.collect(_.asAscii).join
+		};
+		norm = { |t| t.reject(_.isSpace).toUpper };
+		if(File.exists(path).not) { err = "no file " ++ path };
+		if(err.isNil and: { port.isNil } and: { open.().not }) { err = dev ++ " not available" };
+		if(err.isNil) {
+			paused = true; up = false; frame = nil; raw = "";
+			lines = File.readAllString(path).split($\n).collect { |l| l.reject { |c| c == $\r } };
+			say.("upload: " ++ path ++ " (" ++ lines.size ++ " lines)");
+			port.put(3); drain.(1.0);
+			putStr.("\r");
+			if(drain.(2.0, ">").contains(">").not) { err = "no MMBasic prompt" };
+		};
+		if(err.isNil) {
+			putStr.("AUTOSAVE\r"); drain.(0.5);
+			lines.do { |l| putStr.(l ++ "\r\n"); drain.(0.03) };
+			port.put(26);
+			out = drain.(5.0, "> ");
+			if(out.contains("Saved").not) { err = "AUTOSAVE failed: " ++ out };
+		};
+		if(err.isNil) {
+			putStr.("LIST ALL\r");
+			got = drain.(10.0, "\r\n> ");
+			got = got.copyToEnd((got.find("LIST ALL") ? -8) + 8);
+			i = got.indexOf(27.asAscii);  // colour codes before the prompt
+			if(i.notNil) { got = got.copyRange(0, i - 1) };
+			got = norm.(got);
+			if(got.endsWith(">")) { got = got.drop(-1) };
+			want = norm.(lines.join("\n"));
+			if(got != want) { err = "program on the PicoCalc differs from the file (keys pressed during upload?). Not running it; upload again." };
+		};
+		if(err.isNil) {
+			say.("upload: verified");
+			if(run) { putStr.("RUN\r"); drain.(0.5) };
+		};
+		paused = false;
+		if(err.isNil) { say.("upload done") } { say.("upload: " ++ err); say.("upload stopped") };
+	}.play(clock)
+};
+
+~pt = (
+	stop: { if(~ptRearm.notNil) { CmdPeriod.remove(~ptRearm); ~ptRearm = nil }; task.stop; if(port.notNil) { try { port.close } }; port = nil; up = false; say.("bridge stopped") },
+	upload: upload,
+	status: { say.("link " ++ if(up) { "up" } { "down" } ++ ", port " ++ if(port.isNil) { "closed" } { "open" } ++ ", queue " ++ queue.size ++ ", loop " ++ ticks) }
+);
+
+// Start the bridge only after the login with scsynth, so its notices stay out
+// of the calc's screen. A fresh sclang first clears its own group (it reuses
+// node IDs from 100000).
+s.doWhenBooted({
+	0.5.wait;
+	if(~ptFresh == true) { ~ptFree.value; ~ptFresh = false };
+	startBridge.();
+	say.("sclang ready, s = Brick scsynth");
+}, 50, {
+	startBridge.();
+	say.("WARNING: no scsynth on 127.0.0.1:57110 - start BrickCollider");
+});
+)

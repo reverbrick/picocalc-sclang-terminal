@@ -1,0 +1,59 @@
+# picoterm serial protocol, version 1
+
+One link, 115200 baud 8N1: the PicoCalc's **mainboard USB-C**, which goes
+through a CH340 (`1a86:7523`, `/dev/ttyUSB*` on Linux) to the Pico's UART0 on
+GP0/GP1.
+
+On PicoMite MMBasic with `OPTION PLATFORM PicoCalc`, that UART is also the
+MMBasic console, and the platform keeps it there
+(`OPTION SERIAL CONSOLE DISABLE` is accepted but has no effect). So the same
+bytes reach either the picoterm program or, when it isn't running, the MMBasic
+prompt. The rules below keep the two apart.
+
+## Frames
+
+Every message is a frame: `RS` (0x1E), one type letter, a payload, then `US`
+(0x1F). The calc's keyboard can't produce RS or US.
+
+### Calc to host
+
+| Frame | Meaning |
+|---|---|
+| `RS H picoterm <ver> US` | Heartbeat, every 2 s while the program runs |
+| `RS C <code> US` | A code block to evaluate. Lines are separated by LF (0x0A). Any length. |
+| `RS B US` | The program is ending (the user pressed Ctrl+C) |
+| `ACK` (0x06), not framed | The calc has processed one host frame |
+
+Anything else from the calc is the MMBasic console itself: the program isn't
+running, or an error stopped it.
+
+### Host to calc
+
+| Frame | Meaning |
+|---|---|
+| `RS O <text> US` | One line of output for the output pane, at most 200 characters, printable ASCII only. The calc wraps it to 40 columns and colours it: lines from `ERROR` or `FAILURE` up to a `^^` line are red, `WARNING` is yellow, `-> ` is white. |
+| `RS S <name> US` | Host status, shown in the status bar as `host:<name>` (up to 7 characters fit). The usual reply to a heartbeat. |
+| `RS X US` | Clear the output pane |
+
+## Host rules
+
+1. **Send only while the link is up.** The link goes up when a heartbeat
+   arrives. It goes down after 5 s without one, on a `B` frame, or when
+   unframed console output appears (a `>` prompt or an `Error` line). Text sent
+   while the link is down would be typed into the MMBasic prompt.
+2. **Stop and wait.** Wait for the `ACK` after each frame before sending the
+   next one, with a timeout of about 2 s. MMBasic's console receive buffer is
+   small, and the calc can be busy redrawing the screen for about 200 ms.
+3. **Sanitize.** Expand tabs. Replace anything outside 0x20–0x7E with `?`
+   (this also keeps out 0x03, MMBasic's break character). Split long lines.
+4. **Evaluate `C` payloads as one block.** For sclang's terminal REPL, write
+   the code followed by ESC (0x1B) to its stdin.
+
+`host/picoterm_host.py` follows these rules and is the reference for the
+bridge.
+
+## Known limitation
+
+The keyboard and the serial port share MMBasic's single input queue. A key
+pressed while a frame is arriving (about 17 ms for 200 characters) ends up
+inside that frame and is lost from the editor.
