@@ -3,7 +3,7 @@
 ' mainboard USB-C (CH340 -> COM1 GP0/GP1); see PROTOCOL.md for framing.
 OPTION EXPLICIT
 OPTION DEFAULT INTEGER
-CONST VER$ = "0.4"
+CONST VER$ = "0.4.1"
 CONST COLS = 40, FH = 12
 CONST IW = 38, ORMAX = 18
 CONST OMAX = 200, LMAX = 120, LW = 120, HMAX = 20
@@ -105,23 +105,23 @@ SUB HandleFrame(f$)
       ClearOut
     CASE "E"
       IF PIECE = 0 THEN ClearInput : L$(0) = LEFT$(p$, LW - 4) : CC = LEN(L$(0))
-    CASE "e"
+    CASE "G"
       IF PIECE = 0 AND LCNT < LMAX THEN
         LCNT = LCNT + 1 : CL = LCNT - 1 : L$(CL) = LEFT$(p$, LW - 4) : CC = LEN(L$(CL)) : IDIRTY = 2
         IF BLOCKMODE = 0 THEN BLOCKMODE = 1 : SDIRTY = 1
       ENDIF
     CASE "P"
-      ' a piece: P name, then one p frame per line
+      ' a piece: P name, then one L frame per line
       IF PIECE = 0 THEN SetLayout 1
       ClearInput : PNAME$ = LEFT$(p$, 20) : PMOD = 0 : PFIRST = 1 : SDIRTY = 1
-    CASE "p"
+    CASE "L"
       IF PFIRST THEN
         L$(0) = LEFT$(p$, LW - 4) : PFIRST = 0
       ELSEIF LCNT < LMAX THEN
         L$(LCNT) = LEFT$(p$, LW - 4) : LCNT = LCNT + 1
       ENDIF
       IDIRTY = 2
-    CASE "a"
+    CASE "A"
       ' lines added to the open piece (keep)
       IF PIECE AND LCNT < LMAX THEN
         L$(LCNT) = LEFT$(p$, LW - 4) : LCNT = LCNT + 1 : IDIRTY = 2

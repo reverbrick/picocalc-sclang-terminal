@@ -235,12 +235,12 @@ upload = { |path, run = true|
 ~pt = (
 	stop: { if(~ptRearm.notNil) { CmdPeriod.remove(~ptRearm); ~ptRearm = nil }; task.stop; if(port.notNil) { try { port.close } }; port = nil; up = false; say.("bridge stopped") },
 	upload: upload,
-	// put lines on the calc's input for editing (calc 0.3): E sets the first, e adds
-	edit: { |lines| lines.do { |l, i| queue.add(if(i == 0) { "E" } { "e" } ++ clean.(l).keep(200)) } },
-	// open a piece in the calc's piece view (calc 0.4): P name, then p per line
-	piece: { |name, lines| queue.add("P" ++ clean.(name)); lines.do { |l| queue.add("p" ++ clean.(l).keep(200)) } },
+	// put lines on the calc's input for editing (calc 0.3): E sets the first, G adds (frame types are distinct letters: MMBasic's SELECT CASE ignores case)
+	edit: { |lines| lines.do { |l, i| queue.add(if(i == 0) { "E" } { "G" } ++ clean.(l).keep(200)) } },
+	// open a piece in the calc's piece view (calc 0.4): P name, then L per line
+	piece: { |name, lines| queue.add("P" ++ clean.(name)); lines.do { |l| queue.add("L" ++ clean.(l).keep(200)) } },
 	// add lines at the end of the piece open on the calc
-	append: { |lines| lines.do { |l| queue.add("a" ++ clean.(l).keep(200)) } },
+	append: { |lines| lines.do { |l| queue.add("A" ++ clean.(l).keep(200)) } },
 	isUp: { up },
 	status: { say.("link " ++ if(up) { "up" } { "down" } ++ ", port " ++ if(port.isNil) { "closed" } { "open" } ++ ", queue " ++ queue.size ++ ", loop " ++ ticks) }
 );

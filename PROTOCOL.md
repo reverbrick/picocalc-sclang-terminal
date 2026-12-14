@@ -36,10 +36,10 @@ running, or an error stopped it.
 | `RS S <name> US` | Host status, shown in the status bar as `host:<name>` (up to 7 characters fit). The usual reply to a heartbeat. |
 | `RS X US` | Clear the output pane |
 | `RS E text US` | Replace the input with one line of text, for editing (0.3) |
-| `RS e text US` | Add a line to the input and switch to block mode (0.3) |
+| `RS G text US` | Add a line to the input and switch to block mode (0.3) |
 | `RS P name US` | Open the piece view for piece `name`, empty (0.4) |
-| `RS p text US` | Add a line to the piece being opened (0.4) |
-| `RS a text US` | Add a line at the end of the open piece and mark it unsaved (0.4) |
+| `RS L text US` | Add a line to the piece being opened (0.4) |
+| `RS A text US` | Add a line at the end of the open piece and mark it unsaved (0.4) |
 
 ## Host rules
 
