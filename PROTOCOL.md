@@ -21,6 +21,7 @@ Every message is a frame: `RS` (0x1E), one type letter, a payload, then `US`
 |---|---|
 | `RS H picoterm <ver> US` | Heartbeat, every 2 s while the program runs |
 | `RS C <code> US` | A code block to evaluate. Lines are separated by LF (0x0A). Any length. |
+| `RS W name LF line LF line ... US` | Save the piece view's text as piece `name` (0.4) |
 | `RS B US` | The program is ending (the user pressed Ctrl+C) |
 | `ACK` (0x06), not framed | The calc has processed one host frame |
 
@@ -36,6 +37,9 @@ running, or an error stopped it.
 | `RS X US` | Clear the output pane |
 | `RS E text US` | Replace the input with one line of text, for editing (0.3) |
 | `RS e text US` | Add a line to the input and switch to block mode (0.3) |
+| `RS P name US` | Open the piece view for piece `name`, empty (0.4) |
+| `RS p text US` | Add a line to the piece being opened (0.4) |
+| `RS a text US` | Add a line at the end of the open piece and mark it unsaved (0.4) |
 
 ## Host rules
 

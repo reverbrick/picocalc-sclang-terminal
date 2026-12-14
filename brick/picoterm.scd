@@ -78,7 +78,9 @@ handle = { |f|
 		File.use("/tmp/picoterm/frames.log", "a", { |f| f.write(Date.getDate.stamp ++ " " ++ body.cs ++ "\n") });
 		evalCode.(body);
 	}
-	{ kind == $B } { up = false; say.("link down: picoterm ended") };
+	{ kind == $B } { up = false; say.("link down: picoterm ended") }
+	// a piece saved from the calc's piece view: "name\nline\nline..."
+	{ kind == $W } { if(~ptmSave.notNil) { { ~ptmSave.(body) }.defer } { say.("can't save: mini isn't loaded") } };
 };
 
 pollSerial = {
@@ -92,7 +94,7 @@ pollSerial = {
 				case
 				{ b == 31 } { handle.(frame); frame = nil }
 				{ b == 30 } { frame = "" }
-				{ if(frame.size < 2000) { frame = frame ++ b.asAscii } };
+				{ if(frame.size < 20000) { frame = frame ++ b.asAscii } };   // a whole piece fits
 			} {
 				case
 				{ b == 30 } { frame = "" }
@@ -235,6 +237,11 @@ upload = { |path, run = true|
 	upload: upload,
 	// put lines on the calc's input for editing (calc 0.3): E sets the first, e adds
 	edit: { |lines| lines.do { |l, i| queue.add(if(i == 0) { "E" } { "e" } ++ clean.(l).keep(200)) } },
+	// open a piece in the calc's piece view (calc 0.4): P name, then p per line
+	piece: { |name, lines| queue.add("P" ++ clean.(name)); lines.do { |l| queue.add("p" ++ clean.(l).keep(200)) } },
+	// add lines at the end of the piece open on the calc
+	append: { |lines| lines.do { |l| queue.add("a" ++ clean.(l).keep(200)) } },
+	isUp: { up },
 	status: { say.("link " ++ if(up) { "up" } { "down" } ++ ", port " ++ if(port.isNil) { "closed" } { "open" } ++ ", queue " ++ queue.size ++ ", loop " ++ ticks) }
 );
 

@@ -1,0 +1,23 @@
+// demo: open it from BrickCollider's browser or with `open demo`
+// F1 fires a line, F2 its paragraph, F5 the whole piece, Ctrl+S saves
+tempo 118
+scale minor
+
+scene intro
+d1 bd ~ ~ ~
+pad <0 3> # amp 0.25
+
+scene groove
+d1 bd*2 [~ bd] sn ~
+d2 hh*8 # amp 0.3
+bass 0 ~ 3 <5 7> # amp 0.5
+_pad <0 3 5 4> # amp 0.25
+
+scene break
+d1 ~
+d3 arpy arpy:2 ~ arpy:5 # speed 0.5
+pad <0 3 5 4> # amp 0.3
+
+// fills to fire one by one
+d4 cp*4
+d4 ~

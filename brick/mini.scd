@@ -12,18 +12,22 @@
 //   samples                    rescan the samples folder, unload all
 //   set cutoff 0.4             set a control on BrickCollider's patch (group 1)
 //
-// Pieces (ideas from Strudel, rustel and Tidal): a piece is a folder of scenes
-// in /mnt/SDCARD/picoterm/pieces/<piece>/<scene>.txt, plain mini lines.
+// Pieces (ideas from Strudel, rustel and Tidal): a piece is one text file,
+// /mnt/SDCARD/picoterm/pieces/<name>.txt, of mini lines. Blank lines split it
+// into paragraphs; a paragraph that starts with `scene NAME` is a scene.
+//   open NAME | pieces         open a piece (on the calc's piece view) | list them
 //   _d2 hh*8                   a line starting with _ is kept but muted (Strudel's _$:)
 //   mute d2 | unmute d2 | solo d1 | unsolo     Tidal-style, at the next cycle
-//   keep verse                 save what plays now (and tempo/scale/root) as scene "verse"
 //   scene verse                play scene "verse": tracks not in it stop at the next cycle
-//   a block whose first line is `scene NAME` (F1 block mode, F2) saves and plays
-//     those lines as the scene; if any line doesn't parse, nothing changes
-//   edit d1 | edit verse       put a track's line, or a whole scene, back on the input
+//   keep verse                 add what plays now as scene "verse" to the piece
+//   edit d1 | edit verse       put a track's line, or a scene, back on the input
 //   song intro:4 verse:8 loop  play scenes for N cycles each (Strudel arrange,
 //                              Tidal seqPLoop); `song` alone stops it
-//   piece NAME | scenes        choose or list; every change is logged to session.log
+// A block starting with `scene NAME` plays as that scene, and a block starting
+// with `piece` (the calc's "fire all") plays every line with the same rule:
+// tracks not in it stop, and a line that doesn't parse changes nothing.
+// Every change is logged to pieces/<name>.log. BrickCollider's browser opens
+// pieces by sending /picoterm/open NAME to this sclang.
 //
 // One cycle = one bar = 4 beats at the tempo. Changes take effect at the next
 // cycle. Anything that isn't a mini line is ordinary SuperCollider.
@@ -31,9 +35,9 @@
 var drums = [\bd, \sd, \hh, \oh, \cp, \rim, \lt, \mt, \ht, \cb];
 var insts = (bass: 3, lead: 5, pad: 4, pluck: 5, bell: 6);  // default octaves
 var cmds = [\tempo, \hush, \stop, \play, \scale, \root, \tracks, \sounds, \set, \samples, \banks,
-	\mute, \unmute, \solo, \unsolo, \keep, \scene, \scenes, \piece, \song, \edit];
+	\mute, \unmute, \solo, \unsolo, \keep, \scene, \scenes, \piece, \song, \edit, \open, \pieces];
 var piecesDir = "/mnt/SDCARD/picoterm/pieces";
-var checkMini, atCycle, splitLine, pieceDir, readScene, runScene, keepScene, logLine, playSong, stopTrack, startTrack;
+var checkMini, atCycle, splitLine, piecePath, readPiece, readScene, runScene, keepScene, logLine, playSong, stopTrack, startTrack, cleanName;
 var optKeys = (amp: \amp, oct: \octave, cut: \cut, res: \res, rel: \rel, pan: \pan, legato: \legato,
 	speed: \speed, begin: \begin, end: \end);
 var samplesDir = "/mnt/SDCARD/picoterm/samples", maxBytes = 80e6, maxFiles = 400;
@@ -307,16 +311,18 @@ parseLine = { |line|
 	{ w == "scene" } {
 		var lines = if(rest.notEmpty) { readScene.(rest[0]) };
 		case { rest.isEmpty } { "scene " ++ (~ptmScene ? "-") ++ " in piece " ++ ~ptmPiece }
-		{ lines.isNil } { err.("no scene " ++ rest[0] ++ " in " ++ ~ptmPiece ++ "; keep " ++ rest[0] ++ " saves what plays") }
-		{ runScene.(rest[0], lines, false) }
+		{ lines.isNil } { err.("no scene " ++ rest[0] ++ " in " ++ ~ptmPiece) }
+		{ runScene.(rest[0], lines) }
 	}
 	{ w == "scenes" } {
-		var names = PathName(pieceDir.()).files.select { |p| p.extension == "txt" }.collect(_.fileNameWithoutExtension).sort;
+		var names = readPiece.().select { |l| l.beginsWith("scene ") }.collect { |l| l.split($ ).reject(_.isEmpty)[1] };
 		names.join(" ").postln; "piece " ++ ~ptmPiece ++ ": " ++ names.size ++ " scenes"
 	}
-	{ w == "piece" } {
-		if(rest.notEmpty) { ~ptmPiece = rest[0].select { |c| c.isAlphaNum or: { "_-".includes(c) } }; ~ptmScene = nil };
-		pieceDir.(); "piece " ++ ~ptmPiece
+	{ w == "open" or: { w == "piece" and: { rest.notEmpty } } } { if(rest.isEmpty) { err.("open NAME") } { ~ptmOpen.(rest[0]) } }
+	{ w == "piece" } { "piece " ++ ~ptmPiece }
+	{ w == "pieces" } {
+		var names = PathName(piecesDir).files.select { |p| p.extension == "txt" }.collect(_.fileNameWithoutExtension).sort;
+		names.join(" ").postln; names.size.asString ++ " pieces"
 	}
 	{ w == "song" } { playSong.(rest) }
 	{ w == "edit" } {
@@ -336,47 +342,88 @@ parseLine = { |line|
 };
 
 // ---------------------------------------------------------------- pieces
-pieceDir = { var d = piecesDir +/+ ~ptmPiece; if(File.exists(d).not) { ("mkdir -p " ++ d.shellQuote).systemCmd }; d };
+cleanName = { |n| n.asString.select { |c| c.isAlphaNum or: { "_-".includes(c) } } };
+piecePath = { |name| if(File.exists(piecesDir).not) { ("mkdir -p " ++ piecesDir.shellQuote).systemCmd }; piecesDir +/+ (name ? ~ptmPiece) ++ ".txt" };
+readPiece = { |name| var p = piecePath.(name); if(File.exists(p)) { File.readAllString(p).split($\n).collect { |l| l.reject { |c| c == $\r } } } { [] } };
 logLine = { |text|
-	var f = File(pieceDir.() +/+ "session.log", "a");
+	var f = File(piecesDir +/+ ~ptmPiece ++ ".log", "a");
 	if(f.isOpen) { f.write(Date.localtime.stamp ++ " " ++ ~ptmClock.beats.floor.asInteger ++ " " ++ text.replace("\n", " | ") ++ "\n"); f.close };
 };
+// the lines of scene NAME: its paragraph, after the `scene NAME` line
 readScene = { |name|
-	var path = pieceDir.() +/+ name.asString ++ ".txt";
-	if(File.exists(path)) { File.readAllString(path).split($\n).collect(_.stripWhiteSpace).reject { |l| l.isEmpty or: { l.beginsWith("//") } } }
+	var lines = readPiece.(), i = lines.detectIndex { |l| l.split($ ).reject(_.isEmpty) == ["scene", name.asString] }, out;
+	if(i.notNil) {
+		out = List.new;
+		lines = lines.drop(i + 1); i = 0;
+		while { i < lines.size and: { lines[i].stripWhiteSpace.notEmpty } and: { lines[i].beginsWith("scene ").not } } { out.add(lines[i].stripWhiteSpace); i = i + 1 };
+		i = 0;
+	};
+	i !? { out.asArray.reject { |l| l.beginsWith("//") } }
 };
 // [name, pattern] of a track line, or nil if the line isn't a track
 splitLine = { |l| var w = l.split($#)[0].split($ ).reject(_.isEmpty);
 	if(w.notEmpty and: { isTrack.(w[0].reject { |c| c == $_ }) }) { [w[0].reject { |c| c == $_ }.asSymbol, w.drop(1).join(" ")] } };
 // Strudel/rustel semantics: a scene is the whole truth. Check every line first
 // (an error changes nothing, the last good state plays on), then apply; tracks
-// not in the scene stop at the next cycle.
-runScene = { |name, lines, save|
-	var bad = lines.select { |l| var t = splitLine.(l); t.notNil and: { t[1].isEmpty or: { checkMini.(t[1]).not } } };
-	var notMini = lines.reject { |l| isMiniLine.(l) };
-	var names = lines.collect { |l| splitLine.(l) }.reject(_.isNil).collect(_[0]);
+// not in the scene stop at the next cycle. `scene` lines and comments are skipped.
+runScene = { |name, lines|
+	var use = lines.collect(_.stripWhiteSpace).reject { |l| l.isEmpty or: { l.beginsWith("//") } or: { l.beginsWith("scene ") } };
+	var bad = use.select { |l| var t = splitLine.(l); t.notNil and: { t[1].isEmpty or: { checkMini.(t[1]).not } } };
+	var notMini = use.reject { |l| isMiniLine.(l) };
+	var names = use.collect { |l| splitLine.(l) }.reject(_.isNil).collect(_[0]);
 	case
-	{ bad.notEmpty } { err.("scene " ++ name ++ " not changed, can't parse: " ++ bad[0]) }
-	{ notMini.notEmpty } { err.("scene " ++ name ++ " not changed, not a mini line: " ++ notMini[0]) }
+	{ bad.notEmpty } { err.(name.asString ++ " not played, can't parse: " ++ bad[0]) }
+	{ notMini.notEmpty } { err.(name.asString ++ " not played, not a mini line: " ++ notMini[0]) }
 	{
-		if(save) { var f = File(pieceDir.() +/+ name.asString ++ ".txt", "w"); lines.do { |l| f.write(l ++ "\n") }; f.close };
-		lines.do { |l| parseLine.(l) };
+		use.do { |l| parseLine.(l) };
 		atCycle.({ ~ptmTracks.keysDo { |n| if(names.includes(n).not) { stopTrack.(n); ~ptmMuted.remove(n) } } });
 		~ptmScene = name.asString; ~ptmSolo = nil;
-		"scene " ++ name ++ ": " ++ names.size ++ " tracks" ++ if(save) { ", saved" } { "" }
+		name.asString ++ ": " ++ names.asSet.size ++ " tracks"
 	}
 };
+// keep NAME: what plays now as a new scene paragraph, at the end of the piece.
+// If the piece is open on the calc, it goes into the calc's view (save with
+// Ctrl+S there); otherwise into the file.
 keepScene = { |name|
-	var lines = ["tempo " ++ (~ptmClock.tempo * 240).round(0.01), "scale " ++ ~ptmScaleName, "root " ++ ~ptmRoot];
-	var f;
+	var lines = ["", "scene " ++ name, "tempo " ++ (~ptmClock.tempo * 240).round(0.01), "scale " ++ ~ptmScaleName, "root " ++ ~ptmRoot];
 	~ptmTracks.keys.asArray.sort.do { |n|
 		case { ~ptmMuted.includes(n) } { lines = lines.add("_" ++ n ++ " " ++ ~ptmTracks[n]) }
 		{ Pdef(("pt_" ++ n).asSymbol).isPlaying } { lines = lines.add(n.asString ++ " " ++ ~ptmTracks[n]) }
 	};
-	f = File(pieceDir.() +/+ name ++ ".txt", "w"); lines.do { |l| f.write(l ++ "\n") }; f.close;
 	~ptmScene = name; logLine.("keep " ++ name);
-	"kept " ++ name ++ ": " ++ (lines.size - 3) ++ " tracks in " ++ ~ptmPiece
+	if(~ptmOnCalc == ~ptmPiece and: { ~pt.notNil } and: { ~pt[\isUp].value }) {
+		~pt[\append].(lines); "kept " ++ name ++ " on the calc: Ctrl+S saves"
+	} {
+		var f = File(piecePath.(), "a"); lines.do { |l| f.write(l ++ "\n") }; f.close;
+		"kept " ++ name ++ " in " ++ ~ptmPiece
+	}
 };
+// open a piece: it becomes the current one, and the calc shows it (piece view)
+~ptmOpen = { |name|
+	var lines, p;
+	name = cleanName.(name);
+	if(name.isEmpty) { err.("open NAME") } {
+		p = piecePath.(name);
+		if(File.exists(p).not) { File.use(p, "w", { |f| f.write("// " ++ name ++ "\ntempo " ++ (~ptmClock.tempo * 240).round(0.01) ++ "\n\n") }) };
+		lines = readPiece.(name);
+		while { lines.notEmpty and: { lines.last.isEmpty } } { lines = lines.drop(-1) };
+		~ptmPiece = name; ~ptmScene = nil;
+		File.use("/tmp/picoterm/piece", "w", { |f| f.write(name) });
+		if(~pt.notNil and: { ~pt[\isUp].value }) { ~pt[\piece].(name, lines); ~ptmOnCalc = name };
+		logLine.("open " ++ name);
+		"open " ++ name ++ ": " ++ lines.size ++ " lines"
+	}
+};
+// a piece saved from the calc: "name\nline\nline..."
+~ptmSave = { |body|
+	var lines = body.split($\n), name = cleanName.(lines[0]);
+	if(name.isEmpty) { "ERROR: save: no piece name".postln } {
+		File.use(piecePath.(name), "w", { |f| lines.drop(1).do { |l| f.write(l ++ "\n") } });
+		logLine.("save " ++ name);
+		("-> saved " ++ name ++ ": " ++ (lines.size - 1) ++ " lines").postln;
+	}
+};
+OSCdef(\ptmOpen, { |msg| { ("-> " ++ ~ptmOpen.(msg[1].asString)).postln }.defer }, '/picoterm/open').permanent_(true);
 // song intro:4 verse:8 [loop]: each scene for N cycles. Scenes switch 0.1 cycle
 // before the boundary, so they take effect on it (Pdef quant 1).
 playSong = { |args|
@@ -387,7 +434,7 @@ playSong = { |args|
 	{
 		~ptmSong = Routine {
 			while {
-				steps.do { |st| ("song: " ++ st[0] ++ " x" ++ st[1]).postln; runScene.(st[0], readScene.(st[0]), false); st[1].wait };
+				steps.do { |st| ("song: " ++ st[0] ++ " x" ++ st[1]).postln; runScene.(st[0], readScene.(st[0])); st[1].wait };
 				loop
 			};
 			atCycle.({ ~ptmTracks.keysDo(stopTrack) }); "song done".postln;
@@ -400,17 +447,21 @@ playSong = { |args|
 // lines (blank lines allowed) becomes a call to ~ptmRun; anything else passes
 // through unchanged.
 ~ptmRun = { |code|
-	var res, lines = code.split($\n).collect(_.stripWhiteSpace).reject(_.isEmpty), head = lines[0].split($ ).reject(_.isEmpty);
+	var res, lines = code.split($\n).collect(_.stripWhiteSpace).reject { |l| l.isEmpty or: { l.beginsWith("//") } }, head = lines[0].split($ ).reject(_.isEmpty);
 	logLine.(code);
-	// a block that starts with `scene NAME` is that scene, saved and played whole
-	if(lines.size > 1 and: { head[0] == "scene" } and: { head.size == 2 }) { runScene.(head[1], lines.drop(1), true) } {
+	case
+	// a block that starts with `scene NAME` is that scene; `piece` = the calc's fire all
+	{ lines.size > 1 and: { head[0] == "scene" } and: { head.size == 2 } } { runScene.(head[1], lines.drop(1)) }
+	{ head == ["piece"] and: { lines.size > 1 } } { runScene.(~ptmPiece, lines.drop(1)) }
+	{
 		lines.do { |line| res = parseLine.(line) }; res
 	}
 };
 thisProcess.interpreter.preProcessor = { |code|
-	var lines = code.split($\n).reject { |l| l.stripWhiteSpace.isEmpty };
+	// comment lines don't count, so a paragraph of a piece can carry notes
+	var lines = code.split($\n).reject { |l| l.stripWhiteSpace.isEmpty or: { l.stripWhiteSpace.beginsWith("//") } };
 	if(lines.notEmpty and: { lines.every(isMiniLine) }) { "~ptmRun.value(" ++ code.asCompileString ++ ")" } { code }
 };
-pieceDir.();
+piecePath.();
 "[picoterm] mini ready: d1 bd ~ sd ~ | bass 0 3 5 | sounds".postln;
 )

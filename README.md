@@ -121,34 +121,53 @@ set cutoff 0.4               /n_set on BrickCollider's patch (group 1), raw valu
   Pmini is lenient: a typo may give an odd rhythm instead of an error.
 - F3 (stop-all) stops the tracks too. `play NAME` restarts one.
 
-### Pieces: scenes, mute, solo, song
+### Pieces
 
-Ideas taken from Strudel, rustel and Tidal, made to fit a 40-column screen:
+A piece is one text file, `/mnt/SDCARD/picoterm/pieces/<name>.txt`: mini
+lines, with blank lines between paragraphs. A paragraph that starts with
+`scene NAME` is a scene. `//` lines are comments. See
+[examples/demo.txt](examples/demo.txt).
+
+**Open a piece** from BrickCollider's PROGRAMS → PATCHES list (pieces come
+after the patches; A opens one), or type `open NAME` on the calc. A new name
+makes a new piece. The calc switches to its piece view: the piece fills the
+screen, with the last output lines below it.
+
+| Key (piece view) | Does |
+|---|---|
+| F1 | fire the line under the cursor |
+| F2 | fire its paragraph (a `scene` paragraph replaces what plays) |
+| F5 | fire the whole piece: every line plays, tracks not in it stop |
+| Enter, arrows, PgUp/PgDn | edit and move, as a text editor |
+| Ctrl+S | save the piece to the Brick (`*` in the status bar = unsaved) |
+| Esc | leave the piece view (asks once if unsaved) |
+| F3, F4 | stop-all, hush |
+
+Lines are coloured: scenes yellow, comments grey, muted (`_`) lines dark
+green.
+
+Ideas from Strudel, rustel and Tidal:
 
 ```
-piece night                  pick a piece (a folder); default "scratch"
-d1 bd*2 [~ bd] sn ~          build it up line by line, as before
 _d2 hh*8                     _ keeps a line but mutes it (Strudel's _$:)
 mute d2 | unmute d2          Tidal-style, at the next cycle
 solo bass | unsolo
-keep intro                   save what plays now (+ tempo, scale, root) as a scene
-scene intro                  play a scene: its tracks start, all others stop,
-                             together at the next cycle
-edit d1                      put a track's line back on the input to change it
-edit intro                   put the whole scene on the input (block mode):
-                             change lines, F2 saves and plays it as the scene
-song intro:4 verse:8 loop    scenes for N cycles each; `song` stops it
-scenes                       list the piece's scenes
+scene groove                 play a scene of the open piece
+keep fill                    add what plays now as a new scene at the end
+                             (into the calc's view if the piece is open there)
+song intro:4 groove:8 loop   scenes for N cycles each; `song` stops it
+scenes | pieces              list the scenes of the piece | list the pieces
+edit d1                      (outside the piece view) put a track's line on the input
 ```
 
-- A scene is the whole truth, as a Strudel/rustel buffer: playing it stops
-  tracks that aren't in it. A scene block with a line that doesn't parse
-  changes nothing, and what plays keeps playing.
-- Scenes are plain text, `/mnt/SDCARD/picoterm/pieces/<piece>/<scene>.txt`, one
-  mini line each. They can be written on a computer and copied with adb.
-- Every change is appended to `pieces/<piece>/session.log` with the time and
-  cycle (rustel records sessions the same way), so a performance can be
-  rebuilt later.
+- Firing a scene or the whole piece is all-or-nothing: if a line doesn't
+  parse, nothing changes and what plays keeps playing (Strudel and rustel do
+  the same).
+- Changes land at the next cycle; stops line up with starts.
+- Every change is logged to `pieces/<name>.log` with the time and cycle
+  (rustel records sessions the same way).
+- Pieces are plain text: write them on a computer and copy them with
+  `adb push mypiece.txt /mnt/SDCARD/picoterm/pieces/`.
 - F4 is `hush`.
 
 ### Samples

@@ -20,6 +20,8 @@ adb shell "mkdir -p $DEST/Extensions/Pmini"
 adb push brick/picoterm.scd brick/mini.scd brick/picoterm.sh calc/picoterm.bas "$DEST/" | tail -1
 adb push "$CACHE/pmini.sc" "$DEST/Extensions/Pmini/" | tail -1
 adb shell "chmod +x $DEST/picoterm.sh"
+# the demo piece, unless one with that name is already there (never overwrite a piece)
+adb shell "mkdir -p $DEST/pieces; [ -e $DEST/pieces/demo.txt ]" || adb push examples/demo.txt "$DEST/pieces/" | tail -1
 if [ "${1:-}" != "--no-start" ]; then
   # restart so sclang recompiles its class library with Pmini
   adb shell "$DEST/picoterm.sh stop >/dev/null; $DEST/picoterm.sh start"
