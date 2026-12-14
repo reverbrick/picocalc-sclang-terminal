@@ -34,6 +34,8 @@ running, or an error stopped it.
 | `RS O <text> US` | One line of output for the output pane, at most 200 characters, printable ASCII only. The calc wraps it to 40 columns and colours it: lines from `ERROR` or `FAILURE` up to a `^^` line are red, `WARNING` is yellow, `-> ` is white. |
 | `RS S <name> US` | Host status, shown in the status bar as `host:<name>` (up to 7 characters fit). The usual reply to a heartbeat. |
 | `RS X US` | Clear the output pane |
+| `RS E text US` | Replace the input with one line of text, for editing (0.3) |
+| `RS e text US` | Add a line to the input and switch to block mode (0.3) |
 
 ## Host rules
 

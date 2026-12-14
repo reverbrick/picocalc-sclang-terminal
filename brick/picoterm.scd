@@ -52,7 +52,7 @@ clean = { |line|
 
 enqueue = { |line|
 	var s = clean.(line), i = 0;
-	while { i < s.size } { queue.add(s.copyRange(i, min(i + 199, s.size - 1))); i = i + 200 };
+	while { i < s.size } { queue.add("O" ++ s.copyRange(i, min(i + 199, s.size - 1))); i = i + 200 };
 	while { queue.size > 100 } { queue.removeAt(0) };
 };
 
@@ -137,7 +137,7 @@ pump = {
 	if(awaiting and: { acks > 0 or: { Main.elapsedTime - sentAt > 2 } }) { awaiting = false };
 	if(awaiting.not and: { up } and: { port.notNil } and: { queue.notEmpty }) {
 		acks = 0;
-		sendFrame.("O" ++ queue.removeAt(0));
+		sendFrame.(queue.removeAt(0));
 		awaiting = true; sentAt = Main.elapsedTime;
 	};
 };
@@ -233,6 +233,8 @@ upload = { |path, run = true|
 ~pt = (
 	stop: { if(~ptRearm.notNil) { CmdPeriod.remove(~ptRearm); ~ptRearm = nil }; task.stop; if(port.notNil) { try { port.close } }; port = nil; up = false; say.("bridge stopped") },
 	upload: upload,
+	// put lines on the calc's input for editing (calc 0.3): E sets the first, e adds
+	edit: { |lines| lines.do { |l, i| queue.add(if(i == 0) { "E" } { "e" } ++ clean.(l).keep(200)) } },
 	status: { say.("link " ++ if(up) { "up" } { "down" } ++ ", port " ++ if(port.isNil) { "closed" } { "open" } ++ ", queue " ++ queue.size ++ ", loop " ++ ticks) }
 );
 

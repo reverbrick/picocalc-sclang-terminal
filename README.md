@@ -121,6 +121,36 @@ set cutoff 0.4               /n_set on BrickCollider's patch (group 1), raw valu
   Pmini is lenient: a typo may give an odd rhythm instead of an error.
 - F3 (stop-all) stops the tracks too. `play NAME` restarts one.
 
+### Pieces: scenes, mute, solo, song
+
+Ideas taken from Strudel, rustel and Tidal, made to fit a 40-column screen:
+
+```
+piece night                  pick a piece (a folder); default "scratch"
+d1 bd*2 [~ bd] sn ~          build it up line by line, as before
+_d2 hh*8                     _ keeps a line but mutes it (Strudel's _$:)
+mute d2 | unmute d2          Tidal-style, at the next cycle
+solo bass | unsolo
+keep intro                   save what plays now (+ tempo, scale, root) as a scene
+scene intro                  play a scene: its tracks start, all others stop,
+                             together at the next cycle
+edit d1                      put a track's line back on the input to change it
+edit intro                   put the whole scene on the input (block mode):
+                             change lines, F2 saves and plays it as the scene
+song intro:4 verse:8 loop    scenes for N cycles each; `song` stops it
+scenes                       list the piece's scenes
+```
+
+- A scene is the whole truth, as a Strudel/rustel buffer: playing it stops
+  tracks that aren't in it. A scene block with a line that doesn't parse
+  changes nothing, and what plays keeps playing.
+- Scenes are plain text, `/mnt/SDCARD/picoterm/pieces/<piece>/<scene>.txt`, one
+  mini line each. They can be written on a computer and copied with adb.
+- Every change is appended to `pieces/<piece>/session.log` with the time and
+  cycle (rustel records sessions the same way), so a performance can be
+  rebuilt later.
+- F4 is `hush`.
+
 ### Samples
 
 Drum tracks also play samples, Tidal/SuperDirt style: each folder in
@@ -187,7 +217,7 @@ python3 host/picoterm_host.py --brick-stop                         # stop the Br
   stop-all (F3, `CmdPeriod.run`) empty only sclang's own default group.
   Don't use `s.freeAll` or free group 0 or 1 by hand.
 - Blocks are evaluated with 0x0C, so results are printed (`-> ...`).
-- `s.boot` (F4) can't boot a remote server. It only prints a message.
+- `s.boot` can't boot a remote server. It only prints a message.
 
 Other hosts: `--exec "sclang -u 57130"` runs any local sclang command,
 `--echo` answers without SuperCollider, and with no option, lines you type are
@@ -214,7 +244,7 @@ flash drive, and optionally `OPTION AUTORUN ON` to start it at power-on.
 | F1 | Switch between line mode and block mode |
 | F2 | Send the whole input (any mode) |
 | F3 | Stop all sound (`CmdPeriod.run;`) |
-| F4 | Boot the server (`s.boot;`) |
+| F4 | `hush`: stop all mini tracks and the song |
 | F5 | Clear the output pane |
 | Up / Down | Move between lines; at the top or bottom, step through history |
 | Left / Right, Home / End | Move the cursor |

@@ -12,12 +12,28 @@
 //   samples                    rescan the samples folder, unload all
 //   set cutoff 0.4             set a control on BrickCollider's patch (group 1)
 //
+// Pieces (ideas from Strudel, rustel and Tidal): a piece is a folder of scenes
+// in /mnt/SDCARD/picoterm/pieces/<piece>/<scene>.txt, plain mini lines.
+//   _d2 hh*8                   a line starting with _ is kept but muted (Strudel's _$:)
+//   mute d2 | unmute d2 | solo d1 | unsolo     Tidal-style, at the next cycle
+//   keep verse                 save what plays now (and tempo/scale/root) as scene "verse"
+//   scene verse                play scene "verse": tracks not in it stop at the next cycle
+//   a block whose first line is `scene NAME` (F1 block mode, F2) saves and plays
+//     those lines as the scene; if any line doesn't parse, nothing changes
+//   edit d1 | edit verse       put a track's line, or a whole scene, back on the input
+//   song intro:4 verse:8 loop  play scenes for N cycles each (Strudel arrange,
+//                              Tidal seqPLoop); `song` alone stops it
+//   piece NAME | scenes        choose or list; every change is logged to session.log
+//
 // One cycle = one bar = 4 beats at the tempo. Changes take effect at the next
 // cycle. Anything that isn't a mini line is ordinary SuperCollider.
 (
 var drums = [\bd, \sd, \hh, \oh, \cp, \rim, \lt, \mt, \ht, \cb];
 var insts = (bass: 3, lead: 5, pad: 4, pluck: 5, bell: 6);  // default octaves
-var cmds = [\tempo, \hush, \stop, \play, \scale, \root, \tracks, \sounds, \set, \samples, \banks];
+var cmds = [\tempo, \hush, \stop, \play, \scale, \root, \tracks, \sounds, \set, \samples, \banks,
+	\mute, \unmute, \solo, \unsolo, \keep, \scene, \scenes, \piece, \song, \edit];
+var piecesDir = "/mnt/SDCARD/picoterm/pieces";
+var checkMini, atCycle, splitLine, pieceDir, readScene, runScene, keepScene, logLine, playSong, stopTrack, startTrack;
 var optKeys = (amp: \amp, oct: \octave, cut: \cut, res: \res, rel: \rel, pan: \pan, legato: \legato,
 	speed: \speed, begin: \begin, end: \end);
 var samplesDir = "/mnt/SDCARD/picoterm/samples", maxBytes = 80e6, maxFiles = 400;
@@ -171,6 +187,9 @@ scanSamples.().postln;
 ~ptmScale = ~ptmScale ? Scale.major;
 ~ptmRoot = ~ptmRoot ? 0;
 ~ptmTracks = ~ptmTracks ? IdentityDictionary.new;   // name -> line, for `tracks`
+~ptmMuted = ~ptmMuted ? IdentitySet.new;             // tracks kept but silent
+~ptmScaleName = ~ptmScaleName ? "major";
+~ptmPiece = ~ptmPiece ? "scratch";
 
 err = { |msg| ("ERROR: " ++ msg).postln; "error" };
 
@@ -184,17 +203,23 @@ isTrack = { |w|
 isMiniLine = { |line|
 	var words = line.stripWhiteSpace.split($ ).reject(_.isEmpty);
 	words.notEmpty and: {
-		(isTrack.(words[0]) or: { cmds.includes(words[0].asSymbol) })
+		(isTrack.(words[0].reject { |c| c == $_ }) or: { cmds.includes(words[0].asSymbol) })
 		and: { words.size < 2 or: { words[1] != "=" } }   // `pad = 3` stays SuperCollider
 	}
 };
 
-playTrack = { |name, mini, opts|
+checkMini = { |mini| try { var st = Pmini(mini).asStream; 2.do { if(st.next.isNil) { Error("empty").throw } }; true } { false } };
+// run f at the next cycle boundary, so stops line up with starts (Pdef quant 1)
+atCycle = { |f| ~ptmClock.schedAbs(~ptmClock.beats.ceil, { f.value; nil }) };
+stopTrack = { |n| Pdef(("pt_" ++ n).asSymbol).stop };
+startTrack = { |n| var p = Pdef(("pt_" ++ n).asSymbol); if(p.isPlaying.not) { p.play(~ptmClock, quant: 1) } };
+
+playTrack = { |name, mini, opts, muted = false|
 	var key = ("pt_" ++ name).asSymbol, base = name.select(_.isAlpha).asSymbol;
 	var isDrum = name[0] == $d and: { name.size == 2 };
 	var check, pairs;
 	// parse once now, so a typo is reported instead of stopping the track later
-	check = try { var st = Pmini(mini).asStream; 2.do { if(st.next.isNil) { Error("empty").throw } }; true } { false };
+	check = checkMini.(mini);
 	if(check.not) { err.("can't parse \"" ++ mini ++ "\"") } {
 	pairs = [[\coin, \delta, \dur, \str, \num], Pmini(mini), \amp, 0.4];
 	if(isDrum) {
@@ -219,38 +244,42 @@ playTrack = { |name, mini, opts|
 	};
 	opts.keysValuesDo { |k, v| pairs = pairs ++ [optKeys[k], v] };
 	Pdef(key, Pbind(*pairs)).quant_(1);
-	if(Pdef(key).isPlaying.not) { Pdef(key).play(~ptmClock, quant: 1) };
+		if(muted) { ~ptmMuted.add(name.asSymbol); atCycle.({ stopTrack.(name) }) } {
+			~ptmMuted.remove(name.asSymbol); startTrack.(name) };
 	~ptmTracks[name.asSymbol] = mini ++ if(opts.isEmpty) { "" } { " # " ++ opts.asKeyValuePairs.join(" ") };
-	name ++ ": " ++ mini
+		name ++ ": " ++ mini ++ if(muted) { " (muted)" } { "" }
 	}
 };
 
 parseLine = { |line|
 	var parts = line.split($#), words = parts[0].stripWhiteSpace.split($ ).reject(_.isEmpty);
-	var w = words[0], rest = words.drop(1), opts = (), ow;
+	var w = words[0], rest = words.drop(1), opts = (), ow, muted = false;
+	if(w.notNil and: { w[0] == $_ }) { muted = true; w = w.drop(1) };
 	if(parts.size > 1) {
 		ow = parts[1].stripWhiteSpace.split($ ).reject(_.isEmpty);
 		ow.pairsDo { |k, v| if(optKeys[k.asSymbol].notNil and: { v.notNil }) { opts[k.asSymbol] = v.asFloat } { err.("unknown option " ++ k) } };
 	};
 	case
 	{ isTrack.(w) } {
-		if(rest.isEmpty) { err.("nothing to play: " ++ w ++ " <pattern>") } { playTrack.(w, rest.join(" "), opts) }
+		if(rest.isEmpty) { err.("nothing to play: " ++ w ++ " <pattern>") } { playTrack.(w, rest.join(" "), opts, muted) }
 	}
 	{ w == "tempo" } {
 		if(rest.isEmpty) { "tempo " ++ (~ptmClock.tempo * 240).round(0.1) } {
 			~ptmClock.tempo = rest[0].asFloat.clip(20, 300) / 240; "tempo " ++ rest[0]
 		}
 	}
-	{ w == "hush" } { ~ptmTracks.keysDo { |n| Pdef(("pt_" ++ n).asSymbol).stop }; "hush" }
+	{ w == "hush" } { ~ptmSong !? { ~ptmSong.stop; ~ptmSong = nil }; ~ptmTracks.keysDo(stopTrack); ~ptmMuted.clear; ~ptmSolo = nil; "hush" }
 	{ w == "stop" } { rest.do { |n| Pdef(("pt_" ++ n).asSymbol).stop }; "stopped " ++ rest.join(" ") }
 	{ w == "play" } { rest.do { |n| if(~ptmTracks[n.asSymbol].notNil) { Pdef(("pt_" ++ n).asSymbol).play(~ptmClock, quant: 1) } }; "playing " ++ rest.join(" ") }
 	{ w == "scale" } {
 		var sc = if(rest.notEmpty) { Scale.at(rest[0].asSymbol) } { nil };
-		if(sc.isNil) { err.("scales: major minor dorian phrygian lydian mixolydian majorPentatonic minorPentatonic chromatic ...") } { ~ptmScale = sc; "scale " ++ rest[0] }
+		if(sc.isNil) { err.("scales: major minor dorian phrygian lydian mixolydian majorPentatonic minorPentatonic chromatic ...") } { ~ptmScale = sc; ~ptmScaleName = rest[0]; "scale " ++ rest[0] }
 	}
 	{ w == "root" } { ~ptmRoot = (rest[0] ? 0).asFloat; "root " ++ ~ptmRoot }
 	{ w == "tracks" } {
-		~ptmTracks.keys.asArray.sort.do { |n| (n.asString ++ (if(Pdef(("pt_" ++ n).asSymbol).isPlaying) { " " } { " (stopped) " }) ++ ~ptmTracks[n]).postln };
+		~ptmTracks.keys.asArray.sort.do { |n| (n.asString ++ case
+			{ ~ptmMuted.includes(n) } { " (muted) " } { Pdef(("pt_" ++ n).asSymbol).isPlaying } { " " } { " (stopped) " }
+			++ ~ptmTracks[n]).postln };
 		~ptmTracks.size.asString ++ " tracks"
 	}
 	{ w == "sounds" } {
@@ -265,6 +294,40 @@ parseLine = { |line|
 		names.size.asString ++ " banks"
 	}
 	{ w == "samples" } { var r = scanSamples.(); ~ptmTracks.keysValuesDo { |n, str| if(Pdef(("pt_" ++ n).asSymbol).isPlaying) { loadBanks.(wordsOf.(str)) } }; r }
+	{ w == "mute" } { rest.do { |n| if(~ptmTracks[n.asSymbol].notNil) { ~ptmMuted.add(n.asSymbol); atCycle.({ stopTrack.(n) }) } }; "muted " ++ rest.join(" ") }
+	{ w == "unmute" } { rest.do { |n| if(~ptmTracks[n.asSymbol].notNil) { ~ptmMuted.remove(n.asSymbol); startTrack.(n) } }; "unmuted " ++ rest.join(" ") }
+	{ w == "solo" } {
+		// remember who was on, so unsolo brings them back
+		~ptmSolo = ~ptmSolo ?? { ~ptmTracks.keys.select { |n| ~ptmMuted.includes(n).not and: { Pdef(("pt_" ++ n).asSymbol).isPlaying } } };
+		~ptmTracks.keysDo { |n| if(rest.includesEqual(n.asString)) { startTrack.(n) } { atCycle.({ stopTrack.(n) }) } };
+		"solo " ++ rest.join(" ")
+	}
+	{ w == "unsolo" } { (~ptmSolo ? []).do { |n| startTrack.(n) }; ~ptmSolo = nil; "unsolo" }
+	{ w == "keep" } { if(rest.isEmpty) { err.("keep SCENE") } { keepScene.(rest[0]) } }
+	{ w == "scene" } {
+		var lines = if(rest.notEmpty) { readScene.(rest[0]) };
+		case { rest.isEmpty } { "scene " ++ (~ptmScene ? "-") ++ " in piece " ++ ~ptmPiece }
+		{ lines.isNil } { err.("no scene " ++ rest[0] ++ " in " ++ ~ptmPiece ++ "; keep " ++ rest[0] ++ " saves what plays") }
+		{ runScene.(rest[0], lines, false) }
+	}
+	{ w == "scenes" } {
+		var names = PathName(pieceDir.()).files.select { |p| p.extension == "txt" }.collect(_.fileNameWithoutExtension).sort;
+		names.join(" ").postln; "piece " ++ ~ptmPiece ++ ": " ++ names.size ++ " scenes"
+	}
+	{ w == "piece" } {
+		if(rest.notEmpty) { ~ptmPiece = rest[0].select { |c| c.isAlphaNum or: { "_-".includes(c) } }; ~ptmScene = nil };
+		pieceDir.(); "piece " ++ ~ptmPiece
+	}
+	{ w == "song" } { playSong.(rest) }
+	{ w == "edit" } {
+		var n = (rest[0] ? "").asSymbol, lines;
+		lines = case
+		{ ~ptmTracks[n].notNil } { [if(~ptmMuted.includes(n)) { "_" } { "" } ++ n ++ " " ++ ~ptmTracks[n]] }
+		{ readScene.(n).notNil } { ["scene " ++ n] ++ readScene.(n) };
+		case { lines.isNil } { err.("edit TRACK or SCENE") }
+		{ ~pt.notNil and: { ~pt[\edit].notNil } } { ~pt[\edit].(lines); "edit " ++ n }
+		{ lines.do(_.postln); "edit " ++ n }
+	}
 	{ w == "set" } {
 		if(rest.size < 2) { err.("set NAME VALUE") } {
 			s.sendMsg("/n_set", 1, rest[0].asSymbol, rest[1].asFloat); "set " ++ rest[0] ++ " " ++ rest[1]
@@ -272,17 +335,82 @@ parseLine = { |line|
 	}
 };
 
+// ---------------------------------------------------------------- pieces
+pieceDir = { var d = piecesDir +/+ ~ptmPiece; if(File.exists(d).not) { ("mkdir -p " ++ d.shellQuote).systemCmd }; d };
+logLine = { |text|
+	var f = File(pieceDir.() +/+ "session.log", "a");
+	if(f.isOpen) { f.write(Date.localtime.stamp ++ " " ++ ~ptmClock.beats.floor.asInteger ++ " " ++ text.replace("\n", " | ") ++ "\n"); f.close };
+};
+readScene = { |name|
+	var path = pieceDir.() +/+ name.asString ++ ".txt";
+	if(File.exists(path)) { File.readAllString(path).split($\n).collect(_.stripWhiteSpace).reject { |l| l.isEmpty or: { l.beginsWith("//") } } }
+};
+// [name, pattern] of a track line, or nil if the line isn't a track
+splitLine = { |l| var w = l.split($#)[0].split($ ).reject(_.isEmpty);
+	if(w.notEmpty and: { isTrack.(w[0].reject { |c| c == $_ }) }) { [w[0].reject { |c| c == $_ }.asSymbol, w.drop(1).join(" ")] } };
+// Strudel/rustel semantics: a scene is the whole truth. Check every line first
+// (an error changes nothing, the last good state plays on), then apply; tracks
+// not in the scene stop at the next cycle.
+runScene = { |name, lines, save|
+	var bad = lines.select { |l| var t = splitLine.(l); t.notNil and: { t[1].isEmpty or: { checkMini.(t[1]).not } } };
+	var notMini = lines.reject { |l| isMiniLine.(l) };
+	var names = lines.collect { |l| splitLine.(l) }.reject(_.isNil).collect(_[0]);
+	case
+	{ bad.notEmpty } { err.("scene " ++ name ++ " not changed, can't parse: " ++ bad[0]) }
+	{ notMini.notEmpty } { err.("scene " ++ name ++ " not changed, not a mini line: " ++ notMini[0]) }
+	{
+		if(save) { var f = File(pieceDir.() +/+ name.asString ++ ".txt", "w"); lines.do { |l| f.write(l ++ "\n") }; f.close };
+		lines.do { |l| parseLine.(l) };
+		atCycle.({ ~ptmTracks.keysDo { |n| if(names.includes(n).not) { stopTrack.(n); ~ptmMuted.remove(n) } } });
+		~ptmScene = name.asString; ~ptmSolo = nil;
+		"scene " ++ name ++ ": " ++ names.size ++ " tracks" ++ if(save) { ", saved" } { "" }
+	}
+};
+keepScene = { |name|
+	var lines = ["tempo " ++ (~ptmClock.tempo * 240).round(0.01), "scale " ++ ~ptmScaleName, "root " ++ ~ptmRoot];
+	var f;
+	~ptmTracks.keys.asArray.sort.do { |n|
+		case { ~ptmMuted.includes(n) } { lines = lines.add("_" ++ n ++ " " ++ ~ptmTracks[n]) }
+		{ Pdef(("pt_" ++ n).asSymbol).isPlaying } { lines = lines.add(n.asString ++ " " ++ ~ptmTracks[n]) }
+	};
+	f = File(pieceDir.() +/+ name ++ ".txt", "w"); lines.do { |l| f.write(l ++ "\n") }; f.close;
+	~ptmScene = name; logLine.("keep " ++ name);
+	"kept " ++ name ++ ": " ++ (lines.size - 3) ++ " tracks in " ++ ~ptmPiece
+};
+// song intro:4 verse:8 [loop]: each scene for N cycles. Scenes switch 0.1 cycle
+// before the boundary, so they take effect on it (Pdef quant 1).
+playSong = { |args|
+	var loop = args.includesEqual("loop"), steps = args.reject(_ == "loop").collect { |a| var p = a.split($:); [p[0], (p[1] ? 4).asInteger.max(1)] };
+	~ptmSong !? { ~ptmSong.stop; ~ptmSong = nil };
+	case { steps.isEmpty } { "song stopped" }
+	{ steps.any { |st| readScene.(st[0]).isNil } } { err.("no such scene: " ++ steps.detect { |st| readScene.(st[0]).isNil }[0]) }
+	{
+		~ptmSong = Routine {
+			while {
+				steps.do { |st| ("song: " ++ st[0] ++ " x" ++ st[1]).postln; runScene.(st[0], readScene.(st[0]), false); st[1].wait };
+				loop
+			};
+			atCycle.({ ~ptmTracks.keysDo(stopTrack) }); "song done".postln;
+		}.play(~ptmClock, quant: Quant(1, 0.9));
+		"song " ++ args.join(" ")
+	}
+};
+
 // Called for every block evaluated in this sclang. A block made only of mini
 // lines (blank lines allowed) becomes a call to ~ptmRun; anything else passes
 // through unchanged.
 ~ptmRun = { |code|
-	var res;
-	code.split($\n).do { |line| if(line.stripWhiteSpace.notEmpty) { res = parseLine.(line.stripWhiteSpace) } };
-	res
+	var res, lines = code.split($\n).collect(_.stripWhiteSpace).reject(_.isEmpty), head = lines[0].split($ ).reject(_.isEmpty);
+	logLine.(code);
+	// a block that starts with `scene NAME` is that scene, saved and played whole
+	if(lines.size > 1 and: { head[0] == "scene" } and: { head.size == 2 }) { runScene.(head[1], lines.drop(1), true) } {
+		lines.do { |line| res = parseLine.(line) }; res
+	}
 };
 thisProcess.interpreter.preProcessor = { |code|
 	var lines = code.split($\n).reject { |l| l.stripWhiteSpace.isEmpty };
 	if(lines.notEmpty and: { lines.every(isMiniLine) }) { "~ptmRun.value(" ++ code.asCompileString ++ ")" } { code }
 };
+pieceDir.();
 "[picoterm] mini ready: d1 bd ~ sd ~ | bass 0 3 5 | sounds".postln;
 )

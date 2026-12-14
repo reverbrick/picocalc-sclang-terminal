@@ -3,7 +3,7 @@
 ' mainboard USB-C (CH340 -> COM1 GP0/GP1); see PROTOCOL.md for framing.
 OPTION EXPLICIT
 OPTION DEFAULT INTEGER
-CONST VER$ = "0.2"
+CONST VER$ = "0.3"
 CONST COLS = 40, FH = 12
 CONST OTOP = 1, OROWS = 18, SEPROW = 19, ITOP = 20, IROWS = 6, IW = 38
 CONST OMAX = 200, LMAX = 40, HMAX = 20
@@ -12,7 +12,7 @@ CONST K_HOME = 134, K_END = 135, K_PGUP = 136, K_PGDN = 137
 CONST K_F1 = 145, K_F2 = 146, K_F3 = 147, K_F4 = 148, K_F5 = 149
 CONST RS = 30, US = 31
 CONST CMD_STOP$ = "CmdPeriod.run;"
-CONST CMD_BOOT$ = "s.boot;"
+CONST CMD_HUSH$ = "hush"
 
 DIM C_BG, C_OUT, C_ERR, C_WARN, C_RES, C_ECHO, C_BAR, C_DIM, C_CUR, C_IN
 C_BG = RGB(0, 0, 0) : C_OUT = RGB(190, 190, 190) : C_ERR = RGB(255, 90, 90)
@@ -97,6 +97,13 @@ SUB HandleFrame(f$)
       IF HOST$ <> p$ THEN HOST$ = p$ : SDIRTY = 1
     CASE "X"
       ClearOut
+    CASE "E"
+      ClearInput : L$(0) = p$ : CC = LEN(p$)
+    CASE "e"
+      IF LCNT < LMAX THEN
+        LCNT = LCNT + 1 : CL = LCNT - 1 : L$(CL) = p$ : CC = LEN(p$) : IDIRTY = 2
+        IF BLOCKMODE = 0 THEN BLOCKMODE = 1 : SDIRTY = 1
+      ENDIF
   END SELECT
   IF HOST$ = "--" THEN HOST$ = "?" : SDIRTY = 1
   PRINT CHR$(6);
@@ -173,7 +180,7 @@ SUB HandleKey(c)
     CASE K_F3
       SendCode CMD_STOP$
     CASE K_F4
-      SendCode CMD_BOOT$
+      SendCode CMD_HUSH$
     CASE K_F5
       ClearOut
     CASE 32 TO 126
@@ -353,7 +360,7 @@ SUB DrawStatus
 END SUB
 
 SUB DrawSep
-  TEXT 0, SEPROW * FH, LEFT$("F1 blk F2 run F3 stop F4 boot F5 clr" + SPACE$(COLS), COLS), "LT", 1, 1, C_DIM, RGB(30, 30, 30)
+  TEXT 0, SEPROW * FH, LEFT$("F1 blk F2 run F3 stop F4 hush F5 clr" + SPACE$(COLS), COLS), "LT", 1, 1, C_DIM, RGB(30, 30, 30)
 END SUB
 
 SUB DrawRow(j)
