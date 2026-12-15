@@ -24,7 +24,7 @@ var dir = "/tmp/picoterm/rustel", pieces = "/mnt/SDCARD/picoterm/pieces";
 var script = "/mnt/SDCARD/picoterm/rustel.sh", ext = ".strudel";
 // what the calc can hold (picoterm.bas: LW - 4, LMAX, PNAME$)
 var maxCols = 116, maxLines = 120, maxName = 12;
-var logPath = dir +/+ "log", uiPath = dir +/+ "ui", maxFile = 500000, follow, readLog, readUi;
+var logPath = dir +/+ "log", uiPath = dir +/+ "ui", maxFile = 500000, follow, readLog, readUi, numAt, pairsAt;
 var lastLine, field, tick = 0;
 // the score rustel was given: its SHA-256 and where its lines start
 var rev, starts, texts, offset, lastDev = 0, pending = List.new, litAt = 0, lightUp, base94;
@@ -395,18 +395,38 @@ follow = { |path, what|
 };
 readLog = follow.(logPath, show);
 
+// The number after "KEY": from character at on. parseJSON now and then builds the wrong
+// thing from a good line of events (one's list in another's), so these are read by hand
+numAt = { |line, key, at = 0|
+	var i = line.find("\"" ++ key ++ "\":", offset: at);
+	i !? { line.copyRange(i + key.size + 3, i + key.size + 26).asFloat }
+};
+// "[[12,15],[40,44]]" after "context": as pairs of numbers
+pairsAt = { |line, at|
+	var i = line.find("\"context\":[[", offset: at), end = i !? { line.find("]]", offset: i) };
+	if(end.isNil) { [] } {
+		line.copyRange(i + 12, end - 1).split($]).collect { |p|
+			p.select { |c| c.isDecDigit or: { c == $, } }.split($,).reject(_.isEmpty).collect(_.asInteger)
+		}.select { |p| p.size == 2 }
+	}
+};
+
 readUi = follow.(uiPath, { |line|
-	var e, dev, now = Main.elapsedTime;
+	var dev, cps, cycle, at, time, dur, now = Main.elapsedTime;
 	if(line.beginsWith("{\"ui_layout\"")) { takeLayout.(line) };
 	if(rev.notNil and: { line.contains("{\"ui_events\"") } and: { line.contains(rev) }) {
-		e = line.parseJSON["ui_events"];
-		dev = e["device_time"].asFloat;
-		// device time to our time: the fastest delivery is the closest guess
-		if(offset.isNil or: { dev < lastDev }) { offset = now - dev } { offset = min(offset + 0.0002, now - dev) };
-		lastDev = dev;
-		sync.(e["cps"].asFloat, e["cycle"].asFloat + ((now - dev - offset) * e["cps"].asFloat), now);
-		e["events"].do { |x|
-			pending.add([x["target_time"].asFloat + offset, x["duration_seconds"].asFloat, x["context"].collect { |c| c.collect(_.asInteger) }]);
+		dev = numAt.(line, "device_time"); cps = numAt.(line, "cps"); cycle = numAt.(line, "cycle");
+		if(dev.notNil and: { cps.notNil } and: { cycle.notNil }) {
+			// device time to our time: the fastest delivery is the closest guess
+			if(offset.isNil or: { dev < lastDev }) { offset = now - dev } { offset = min(offset + 0.0002, now - dev) };
+			lastDev = dev;
+			sync.(cps, cycle + ((now - dev - offset) * cps), now);
+			at = line.find("\"onset_id\":");
+			while { at.notNil } {
+				time = numAt.(line, "target_time", at); dur = numAt.(line, "duration_seconds", at);
+				if(time.notNil and: { dur.notNil }) { pending.add([time + offset, dur, pairsAt.(line, at)]) };
+				at = line.find("\"onset_id\":", offset: at + 1);
+			};
 		};
 		while { pending.size > 400 } { pending.removeAt(0) };
 	};
