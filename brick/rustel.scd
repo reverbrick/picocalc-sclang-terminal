@@ -32,6 +32,7 @@ var baseName, run, play, show, shorten, err, failed = false;
 var ended, ctl, ctlPath = dir +/+ "ctl", hasIn, node = 2801, amp;
 var layout, wanted = Dictionary.new, askedAt = 0, waiting = false, serial = 0, slidersPath = "/tmp/picoterm/sliders";
 var takeLayout, sliderName, sendSliders, writeBack, wroteAt = 0, dropSliders, numAfter;
+var refire = false;
 var sync, align = \off, seen = 0, phase, sentTempo, sentTempoAt = -10, lead = -0.008, busy, pollTempo, restartAt = 0;
 // rustel's notes sound this much later than its reports say, next to scsynth's (measured on
 // a recording: 18.5 ms earlier)
@@ -70,6 +71,7 @@ play = { |lines|
 };
 
 ~rsStop = { |now = false|
+	refire = false;
 	pending.clear; align = \off; dropSliders.();
 	if(File.exists(dir +/+ "pid")) { run.(if(now) { "kill" } { "stop" }) }
 };
@@ -110,6 +112,19 @@ ended = {
 			File.use("/tmp/picoterm/piece", "w", { |f| f.write(base ++ ext) });   // BrickCollider's PATCHES list marks it
 			"open " ++ base ++ ext ++ ": " ++ lines.size ++ " lines"
 		}
+	}
+};
+
+// show a score that isn't a file yet (gen.scd). If one is playing, the new one
+// takes over: press F5 on the calc once it has all the lines
+~rsShow = { |name, lines|
+	if(~pt.isNil or: { ~pt[\isUp].value.not }) { err.("the calc isn't connected") } {
+		pending.clear;
+		~pt[\piece].(name ++ ext, lines);
+		~rsOnCalc = name ++ ext; ~ptmOnCalc = nil;
+		File.use("/tmp/picoterm/piece", "w", { |f| f.write(name ++ ext) });
+		refire = File.exists(dir +/+ "pid");
+		name ++ if(refire) { "" } { ": F5 plays it" }
 	}
 };
 
@@ -457,6 +472,7 @@ if(hasIn) {
 ~rsPoll = {
 	var now = Main.elapsedTime;
 	tick = tick + 1;
+	if(refire and: { ~pt[\idle].value }) { refire = false; ~pt[\keys].([149]) };   // K_F5
 	if(tick % 3 == 0) { readUi.(); sendSliders.(now); writeBack.(now); pollTempo.(now) };
 	if(tick % 10 == 0) { readLog.() };
 	lightUp.();

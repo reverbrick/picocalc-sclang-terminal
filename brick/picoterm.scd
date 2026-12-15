@@ -270,7 +270,7 @@ upload = { |path, run = true|
 // of the calc's screen. A fresh sclang first clears its own group (it reuses
 // node IDs from 100000).
 s.doWhenBooted({
-	var mini = "/mnt/SDCARD/picoterm/mini.scd", rustel = "/mnt/SDCARD/picoterm/rustel.scd";
+	var mini = "/mnt/SDCARD/picoterm/mini.scd", rustel = "/mnt/SDCARD/picoterm/rustel.scd", gen = "/mnt/SDCARD/picoterm/gen.scd";
 	0.5.wait;
 	if(~ptFresh == true) { ~ptFree.value; ~ptFresh = false };
 	// the one-line track grammar, if Pmini is installed (see mini.scd)
@@ -279,6 +279,8 @@ s.doWhenBooted({
 		"[picoterm] mini off: Pmini not installed".postln };
 	// Strudel scores, if rustel is installed (see rustel.scd)
 	if(File.exists(rustel) and: { File.exists("/mnt/SDCARD/rustel/rustel") }) { try { rustel.load } { |e| e.reportError } };
+	// the score generator (see gen.scd); it needs rustel.scd
+	if(~rsShow.notNil and: { File.exists(gen) }) { try { gen.load } { |e| e.reportError } };
 	startBridge.();
 	say.("sclang ready, s = Brick scsynth");
 }, 50, {

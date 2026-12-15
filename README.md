@@ -205,6 +205,7 @@ computer with rustel.
 | Ctrl+S | save it to `/mnt/SDCARD/picoterm/pieces/NAME.strudel` |
 | Ctrl+U | mute the lane around the cursor (`$:`, `bass:`), or unmute it |
 | Ctrl+O | solo the lane, or take the solo off |
+| Ctrl+G, Ctrl+L, Ctrl+B | generate: a new score, one like this, the one before (below) |
 | F4 hush | stop, letting the tail ring out |
 | F3 stop | stop now |
 
@@ -235,6 +236,41 @@ computer with rustel.
 - BrickCollider's PATCHES list shows scores too; A opens one on the calc.
 - Building rustel for the Brick (JACK output and a light reverb) is described in
   the sc-adat-appliance repo, `docs/audio/rustel-brick.md`.
+
+### Generated scores
+
+`gen` writes a new Strudel score and opens it on the calc. Press F5 to play it. If
+a score is already playing, the new one takes over by itself.
+
+```
+gen                          a new score in any style
+gen silk                     styles: silk, broken, half, haze
+gen same                     a new one in the same style        (Ctrl+G)
+gen like                     a variation: same kick, key and bass notes,
+                             other chords, pulse and small sounds (Ctrl+L)
+gen back                     the one before                     (Ctrl+B)
+gen silk 4821b               this score again: its first line has style and seed
+```
+
+- It isn't a file until you save it with Ctrl+S. If you have changed it, the keys
+  ask to be pressed twice.
+- The parts are placed on a grid of 16 steps so that they leave room for each
+  other, and the mix needs little or no ducking:
+  1. The kick is tuned to the key.
+  2. The bass never starts on a kick and ends before the next one. They are an
+     octave apart, so only one of them has the sub.
+  3. The pulse is softest on the kick and fades into the next one.
+  4. Small sounds only take steps with no kick or snare on them, and in all styles
+     but silk no bass either.
+  5. Everything but kick and bass is high-passed.
+- Seven sliders (filters and levels) are on BrickCollider's SCORE page, for a slow
+  build.
+- Note lengths are made for the tempo at that moment. The second line says which
+  tempo suits the style. After a change of tempo, `gen` and the style and seed
+  write the same score with fitting lengths.
+- It is picoterm's own generator (`brick/gen.scd`); the idea comes from the
+  generator in rustel's Studio. `examples/silk.strudel` is a hand-made score of the
+  same kind.
 
 ### Samples
 

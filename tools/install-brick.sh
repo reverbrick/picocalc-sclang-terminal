@@ -17,13 +17,13 @@ git -C "$CACHE" -c advice.detachedHead=false checkout -q "$PMINI_REV"
 
 adb get-state >/dev/null
 adb shell "mkdir -p $DEST/Extensions/Pmini"
-adb push brick/picoterm.scd brick/mini.scd brick/picoterm.sh brick/rustel.scd brick/rustel.sh calc/picoterm.bas "$DEST/" | tail -1
+adb push brick/picoterm.scd brick/mini.scd brick/picoterm.sh brick/rustel.scd brick/gen.scd brick/rustel.sh calc/picoterm.bas "$DEST/" | tail -1
 adb push "$CACHE/pmini.sc" "$DEST/Extensions/Pmini/" | tail -1
 adb shell "chmod +x $DEST/picoterm.sh $DEST/rustel.sh"
 # the example pieces, unless one with that name is already there (never overwrite
 # a piece). This adb doesn't pass on exit codes, so the check prints its answer.
 adb shell "mkdir -p $DEST/pieces"
-for f in demo.txt first.strudel; do
+for f in demo.txt first.strudel silk.strudel; do
   case "$(adb shell "[ -e $DEST/pieces/$f ] && echo there || echo missing")" in
     *missing*) adb push "examples/$f" "$DEST/pieces/" | tail -1 ;;
   esac

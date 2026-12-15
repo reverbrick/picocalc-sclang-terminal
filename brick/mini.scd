@@ -35,7 +35,7 @@
 var drums = [\bd, \sd, \hh, \oh, \cp, \rim, \lt, \mt, \ht, \cb];
 var insts = (bass: 3, lead: 5, pad: 4, pluck: 5, bell: 6);  // default octaves
 var cmds = [\tempo, \hush, \stop, \play, \scale, \root, \tracks, \sounds, \set, \samples, \banks,
-	\mute, \unmute, \solo, \unsolo, \keep, \scene, \scenes, \piece, \song, \edit, \open, \pieces];
+	\mute, \unmute, \solo, \unsolo, \keep, \scene, \scenes, \piece, \song, \edit, \open, \pieces, \gen];
 var piecesDir = "/mnt/SDCARD/picoterm/pieces";
 var checkMini, atCycle, splitLine, piecePath, readPiece, readScene, runScene, keepScene, logLine, playSong, stopTrack, startTrack, cleanName;
 var optKeys = (amp: \amp, oct: \octave, cut: \cut, res: \res, rel: \rel, pan: \pan, legato: \legato,
@@ -395,6 +395,7 @@ parseLine = { |line|
 		if(~rsOpen.notNil) { names = names ++ PathName(piecesDir).files.select { |p| p.extension == "strudel" }.collect(_.fileName).sort };
 		names.join(" ").postln; names.size.asString ++ " pieces"
 	}
+	{ w == "gen" } { if(~gen.isNil) { err.("gen needs rustel on the Brick") } { ~gen.(rest) } }
 	{ w == "song" } { playSong.(rest) }
 	{ w == "edit" } {
 		var n = (rest[0] ? "").asSymbol, lines;

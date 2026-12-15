@@ -3,7 +3,7 @@
 ' mainboard USB-C (CH340 -> COM1 GP0/GP1); see PROTOCOL.md for framing.
 OPTION EXPLICIT
 OPTION DEFAULT INTEGER
-CONST VER$ = "0.8.0"
+CONST VER$ = "0.9.0"
 CONST COLS = 40, FH = 12
 CONST IW = 38, ORMAX = 18
 CONST OMAX = 200, LMAX = 120, LW = 120, HMAX = 20
@@ -27,7 +27,7 @@ DIM SHOWN(ORMAX - 1)
 ' screen layout: normal (output above input) or piece view (editor above output)
 DIM OTOP = 1, OROWS = 18, SEPROW = 19, ITOP = 20, IROWS = 6
 ' piece view: the input buffer holds the piece; PMOD = unsaved changes
-DIM PIECE = 0, PMOD = 0, PFIRST = 0, PESC = 0
+DIM PIECE = 0, PMOD = 0, PFIRST = 0, PESC = 0, PGEN = 0
 DIM PNAME$ = ""
 DIM OCNT = 0, SCRB = 0, ODIRTY = 0, ODT = 0, INERR = 0
 ' input buffer
@@ -520,6 +520,7 @@ END SUB
 FUNCTION PieceKey(c)
   PieceKey = 1
   IF c <> 27 THEN PESC = 0
+  IF c <> PGEN THEN PGEN = 0
   SELECT CASE c
     CASE K_F1
       FireLines CL, CL
@@ -533,6 +534,12 @@ FUNCTION PieceKey(c)
       MarkLane "_"
     CASE 15
       MarkLane "S"
+    CASE 7
+      AskGen c, "gen same"
+    CASE 12
+      AskGen c, "gen like"
+    CASE 2
+      AskGen c, "gen back"
     CASE 27
       IF PMOD AND PESC = 0 THEN
         AddOut "unsaved: Ctrl+S saves, Esc again leaves", C_WARN : PESC = 1
@@ -555,6 +562,17 @@ FUNCTION PieceKey(c)
       PieceKey = 0
   END SELECT
 END FUNCTION
+
+' a generated score replaces the one on screen: ask for the key again if it has
+' unsaved changes
+SUB AskGen(c, g$)
+  IF IsScore() = 0 THEN EXIT SUB
+  IF PMOD AND PGEN <> c THEN
+    AddOut "unsaved: Ctrl+S saves, same key replaces", C_WARN : PGEN = c
+  ELSE
+    PGEN = 0 : SendCode g$
+  ENDIF
+END SUB
 
 SUB Touched
   HLOK = 0
