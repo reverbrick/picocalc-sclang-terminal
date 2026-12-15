@@ -81,6 +81,9 @@ play = { |lines, how = \play|
 playText = { |lines, how|
 	var running = File.exists(dir +/+ "pid"), new = ~rsLanes.parseLanes(lines), want = ~rsLanes.whichPlay(new), cyc = barNow.(), bar, old;
 	var x = ~rsSong.parseSong(lines, new.size), same, start, hold, full, was = rev, fresh = running.not, found;
+	// rustel still runs from before this file was loaded again: we don't know its bar, and
+	// a song would start in the past. A new one starts at bar 0
+	if(running and: { plan.isNil }) { (script ++ " kill").systemCmd; running = false; fresh = true; cyc = nil };
 	if(x.isString) { err.(x); x = nil };
 	if(x.notNil and: { new.any { |l| l[\last].isNil } }) { err.("song: a lane ends in ; or its brackets don't close"); x = nil };
 	same = running and: { plan.notNil } and: { cyc.notNil } and: { new.every { |l| l[\last].notNil } }
@@ -652,7 +655,7 @@ pollSong = { |now|
 		{ end.notNil and: { cyc >= end } } {
 			song = nil; "-> end of the song".postln;
 			// F4 on the calc, so that it knows; mini tracks go on
-			if(busy.()) { ~rsStop.() } { ~pt[\keys].([148]) };
+			if(busy.() or: { ~pt[\isUp].value.not }) { ~rsStop.() } { ~pt[\keys].([148]) };
 		}
 		// a song that repeats: send the next passes in time
 		{ song[\until].notNil and: { song[\until] - cyc < 48 } and: { held.isEmpty } } { play.(texts, \live) };
