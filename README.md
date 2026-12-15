@@ -143,6 +143,8 @@ screen, with the last output lines below it.
 | Esc | leave the piece view (asks once if unsaved) |
 | F3, F4 | stop-all, hush |
 
+Every combination is listed under [All key combinations](#all-key-combinations).
+
 The screen is amber, like an old monochrome monitor: scenes are brighter,
 comments and muted (`_`) lines darker, and errors inverse. For colours, set
 `AMBER = 0` at the top of `calc/picoterm.bas` and upload it.
@@ -180,6 +182,7 @@ top), in pieces, in scores and on the input line:
 |---|---|
 | Left, Right | one step down or up |
 | Down, Up | a big step down or up |
+| Ctrl+arrows | ten of those steps (patched keyboard firmware) |
 | Tab | next number |
 | a digit | type a new number over it |
 | Esc, Enter | done (on the one-line input, Enter also sends) |
@@ -209,6 +212,9 @@ computer with rustel.
 | Shift+F2, F3, F4 or Ctrl+G, Ctrl+L, Ctrl+B | generate: a new score, one like this, the one before (below) |
 | F4 hush | stop, letting the tail ring out |
 | F3 stop | stop now |
+
+More, such as muting lanes by number, is listed under
+[All key combinations](#all-key-combinations).
 
 - The parts of the score that sound light up, as in rustel Studio. When you
   change the text the lights stop until you play it again.
@@ -377,27 +383,56 @@ flash drive, and optionally `OPTION AUTORUN ON` to start it at power-on.
 | Esc | Clear the input |
 | Ctrl+C | Quit picoterm and go back to the MMBasic prompt |
 
-These combinations need the patched keyboard firmware (1.F); the official one
-doesn't send them:
+The input line also has the word and line jumps below, and Ctrl+Enter sends.
 
-| Key | In the piece view |
+### All key combinations
+
+Keys marked ¹ need the patched keyboard firmware 1.F (see below).
+
+| Key | Where | Does |
+|---|---|---|
+| Ctrl+Enter ¹ | piece, score | play all, like F5 |
+| Ctrl+Enter ¹ | input line | send the whole input, like F2 |
+| Shift+F1, Ctrl+S | piece, score | save |
+| Shift+F2, Ctrl+G | score | generate a new score in the same style |
+| Shift+F3, Ctrl+L | score | generate a variation of this one |
+| Shift+F4, Ctrl+B | score | back to the generated score before |
+| Shift+F5, Ctrl+U | score | mute or unmute the lane around the cursor |
+| Ctrl+O | score | solo that lane, or take the solo off |
+| Alt+1 to 9 ¹ | score | mute or unmute lane 1 to 9, counted from the top |
+| Alt+Shift+1 to 9 ¹ | score | solo lane 1 to 9, or take the solo off |
+| Ctrl+1 to 9, held ¹ | score | mute the lane until you let go; a muted lane plays instead |
+| Ctrl+Up, Ctrl+Down ¹ | score | to the lane above or below |
+| Ctrl+Up, Ctrl+Down ¹ | other pieces | to the paragraph above or below |
+| Ctrl+Left, Ctrl+Right ¹ | everywhere | to the previous or next word |
+| Shift+Left, Shift+Right ¹ | everywhere | to the start or end of the line |
+| Shift+Tab, Shift+Del | everywhere | the same (Home, End) |
+| Shift+Up, Shift+Down | everywhere | PgUp, PgDn |
+| Ctrl+Left, Ctrl+Right ¹ | number selected | ten steps down or up |
+| Ctrl+Down, Ctrl+Up ¹ | number selected | ten big steps down or up |
+| Ctrl+C | everywhere | quit picoterm |
+
+The keyboard itself handles these, in any program:
+
+| Key | Does |
 |---|---|
-| Ctrl+Enter | play all, like F5 (on the input line: send) |
-| Alt+1 to 9 | mute lane 1 to 9 of the score, or unmute it |
-| Alt+Shift+1 to 9 | solo the lane, or take the solo off |
-| Ctrl+1 to 9, held | mute the lane until the key is let go (a muted lane plays) |
-| Ctrl+Up, Ctrl+Down | to the lane above or below |
-| Ctrl+Left, Ctrl+Right | word by word |
-| Shift+Left, Shift+Right | start and end of the line |
-| Ctrl+arrows on a number | ten steps at once |
+| Alt+, and Alt+. | screen darker, brighter |
+| Alt+Space | next brightness of the keyboard light |
+| Alt+B | battery level: the LED blinks once (under 33%), twice (under 66%) or three times |
 
-With the PicoCalc's official keyboard firmware (checked in the 1.7 source), hold
-Ctrl for a third of a second before the other key. That firmware reports a key as
-held only after 0.3 s, and MMBasic counts Ctrl from then, so a quick Ctrl+S types
-an `s`. The Shift+F keys have no such delay.
+A hold key takes effect about 0.4 s after you press it or let go, because the
+whole score is sent again.
 
-Ctrl+Enter can't be the send key: the PicoCalc keyboard sends it as a plain
-Enter (13).
+### Keyboard firmware
+
+The keys marked ¹ come from a patched version (1.F) of the PicoCalc's keyboard
+firmware, which isn't part of this repo. The official firmware doesn't send them.
+Everything else works with both.
+
+With the official firmware (checked in the 1.7 source), hold Ctrl for a third of
+a second before the other key. It reports a key as held only after 0.3 s, and
+MMBasic counts Ctrl from then, so a quick Ctrl+S types an `s`. The Shift+F keys
+have no such delay.
 
 ## Screen
 
