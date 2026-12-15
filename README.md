@@ -427,7 +427,7 @@ whole score is sent again.
 
 The keys marked ¹ come from a patched version (1.F) of the PicoCalc's keyboard
 firmware. The official firmware doesn't send them. [keyboard/](keyboard/README.md)
-says what was changed and how to build it; the patch itself isn't in this repo.
+says what was changed; the patch itself isn't in this repo.
 Everything else works with both.
 
 With the official firmware (checked in the 1.7 source), hold Ctrl for a third of

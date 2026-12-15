@@ -6,7 +6,7 @@ without it, apart from the keys marked ¹ in the [main README](../README.md#all-
 
 **The patch isn't here.** ClockworkPi's repository has no licence, so their code,
 and a patch that quotes it, can't be put under this repo's GPL. This page describes
-the changes, and has the recipe for building their source.
+the changes.
 
 ## What it changes
 
@@ -49,34 +49,3 @@ because from 160 up picoterm takes a byte for text from the host.
 | 141, then `1` to `9` | Ctrl+digit pressed |
 | 142, then `1` to `9` | Ctrl+digit released, even if Ctrl was let go first |
 | 143, then `1` or `2` | Shift+Left, Shift+Right |
-
-## Building
-
-The [Dockerfile](Dockerfile) has the versions ClockworkPi lists: STM32 core 2.10.0
-and their branch of XPowersLib.
-
-```
-docker build -t picocalc-kbd-build keyboard
-git clone https://github.com/clockworkpi/PicoCalc.git
-git -C PicoCalc checkout 4961fb9
-# make your changes in PicoCalc/Code/picocalc_keyboard, then:
-docker run --rm -u $(id -u):$(id -g) -e HOME=/tmp -v $PWD/PicoCalc/Code:/w picocalc-kbd-build \
-  arduino-cli compile -b STMicroelectronics:stm32:GenF1:pnum=GENERIC_F103R8TX \
-  --output-dir /w/out /w/picocalc_keyboard
-```
-
-The result is `PicoCalc/Code/out/picocalc_keyboard.ino.bin`. Built from unchanged
-source it isn't byte-identical to their released 1.7 file. Most of the difference is
-in the serial, debug and interrupt-setup code.
-
-## Flashing
-
-This chip also controls power and charging. Make a backup first.
-
-1. Set DIP switch 1 in the calc to ON and connect its USB-C port to the computer.
-2. Back up: `stm32flash -r backup.bin -S 0x08000000:65536 /dev/ttyUSB0`
-3. Write and verify: `stm32flash -w FILE.bin -v -S 0x08000000 /dev/ttyUSB0`
-4. Set DIP switch 1 to OFF, and turn the calc off and on.
-
-The chip's built-in bootloader can't be overwritten, so the backup can be written
-back the same way.
