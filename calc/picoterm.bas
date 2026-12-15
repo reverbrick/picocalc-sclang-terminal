@@ -3,7 +3,7 @@
 ' mainboard USB-C (CH340 -> COM1 GP0/GP1); see PROTOCOL.md for framing.
 OPTION EXPLICIT
 OPTION DEFAULT INTEGER
-CONST VER$ = "0.7.0"
+CONST VER$ = "0.8.0"
 CONST COLS = 40, FH = 12
 CONST IW = 38, ORMAX = 18
 CONST OMAX = 200, LMAX = 120, LW = 120, HMAX = 20
@@ -148,6 +148,8 @@ SUB HandleFrame(f$)
       IDIRTY = 2
     CASE "T"
       IF HLOK THEN AddLights p$
+    CASE "V"
+      SetSlider p$
     CASE "A"
       ' lines added to the open piece (keep)
       IF PIECE AND LCNT < LMAX THEN
@@ -383,7 +385,7 @@ FUNCTION NumKey(c)
       ' typing a digit replaces the number
       L$(CL) = LEFT$(L$(CL), NS) + MID$(L$(CL), NS + NN + 1)
       CC = NS : NumOff : NumKey = 0
-    CASE K_F1 TO K_F5, 19
+    CASE K_F1 TO K_F5, 15, 19, 21
       NumKey = 0
     CASE ELSE
       NumOff : NumKey = 0
@@ -527,6 +529,10 @@ FUNCTION PieceKey(c)
       FireAll
     CASE 19
       SavePiece
+    CASE 21
+      MarkLane "_"
+    CASE 15
+      MarkLane "S"
     CASE 27
       IF PMOD AND PESC = 0 THEN
         AddOut "unsaved: Ctrl+S saves, Esc again leaves", C_WARN : PESC = 1
@@ -554,6 +560,97 @@ SUB Touched
   HLOK = 0
   IF HN > 0 THEN HN = 0 : IDIRTY = 2
   IF PMOD = 0 THEN PMOD = 1 : SDIRTY = 1
+END SUB
+
+' ---------------------------------------------------------------- sliders, lanes
+' a$ = "n old new": a knob on the Brick moved the n-th slider( of the score.
+' Put the new value in, if the old one is still there.
+SUB SetSlider(a$)
+  LOCAL n, j, p, q, c, d, m, old$, b$
+  IF IsScore() = 0 THEN EXIT SUB
+  p = INSTR(a$, " ") : q = INSTR(p + 1, a$, " ")
+  IF p = 0 OR q = 0 THEN EXIT SUB
+  n = VAL(LEFT$(a$, p - 1)) : old$ = MID$(a$, p + 1, q - p - 1) : b$ = MID$(a$, q + 1)
+  j = 0 : p = 0
+  DO WHILE n > 0
+    p = INSTR(p + 1, L$(j), "slider(")
+    IF p > 0 THEN
+      n = n - 1
+    ELSE
+      j = j + 1
+      IF j >= LCNT THEN EXIT SUB
+    ENDIF
+  LOOP
+  c = p + 6   ' columns from 0: just after the bracket
+  DO WHILE MID$(L$(j), c + 1, 1) = " "
+    c = c + 1
+  LOOP
+  IF MID$(L$(j), c + 1, LEN(old$)) <> old$ THEN EXIT SUB
+  d = LEN(b$) - LEN(old$)
+  IF LEN(L$(j)) + d > LW - 4 THEN EXIT SUB
+  L$(j) = LEFT$(L$(j), c) + b$ + MID$(L$(j), c + LEN(old$) + 1)
+  IF j = CL THEN
+    IF NUMM AND NS = c THEN
+      NN = LEN(b$) : CC = NS + NN : NDEC = 0
+    ELSEIF CC > c THEN
+      CC = MAX(c, CC + d)
+      IF NUMM THEN NS = NS + d
+    ENDIF
+  ENDIF
+  FOR m = 0 TO HN - 1
+    IF HL(m) = j AND HC(m) > c THEN HC(m) = HC(m) + d
+  NEXT
+  IF PMOD = 0 THEN PMOD = 1 : SDIRTY = 1
+  IF IDIRTY = 0 AND j >= ITOPL AND j < ITOPL + IROWS THEN
+    DrawRow j
+    FOR m = 0 TO HN - 1
+      IF HL(m) = j THEN DrawSpan j, HC(m), HW(m), 1
+    NEXT
+  ELSE
+    IDIRTY = 2
+  ENDIF
+END SUB
+
+' length of the lane label ("$", "bass") that starts line j at column c, 0 if none
+FUNCTION LaneLabel(j, c)
+  LOCAL p, a$
+  LaneLabel = 0
+  p = c + 1
+  DO WHILE p <= LEN(L$(j))
+    a$ = LCASE$(MID$(L$(j), p, 1))
+    IF a$ = ":" THEN LaneLabel = p - c - 1 : EXIT FUNCTION
+    IF INSTR("abcdefghijklmnopqrstuvwxyz_$0123456789", a$) = 0 THEN EXIT FUNCTION
+    p = p + 1
+  LOOP
+END FUNCTION
+
+' Strudel's own marks: _ before a lane's label mutes it, S plays only the lanes
+' that have one. Puts the mark on the lane around the cursor, or takes it off.
+SUB MarkLane(m$)
+  LOCAL j, c, n, a$, b$
+  IF IsScore() = 0 THEN EXIT SUB
+  j = CL
+  DO
+    c = 0
+    DO WHILE MID$(L$(j), c + 1, 1) = " "
+      c = c + 1
+    LOOP
+    n = LaneLabel(j, c)
+    IF n > 0 OR j = 0 THEN EXIT DO
+    j = j - 1
+  LOOP
+  IF n = 0 THEN AddOut "no lane here ($: or name:)", C_WARN : EXIT SUB
+  a$ = MID$(L$(j), c + 1, n)
+  b$ = ""
+  IF n > 1 THEN b$ = LEFT$(a$, 1)
+  IF b$ = "_" OR b$ = "S" THEN a$ = MID$(a$, 2) ELSE b$ = ""
+  IF b$ <> m$ THEN a$ = m$ + a$
+  IF LEN(L$(j)) + LEN(a$) - n > LW - 4 THEN EXIT SUB
+  L$(j) = LEFT$(L$(j), c) + a$ + MID$(L$(j), c + n + 1)
+  IF j = CL AND CC > c THEN CC = MAX(c, CC + LEN(a$) - n)
+  IDIRTY = 2
+  Touched
+  IF LIVE THEN SendScore
 END SUB
 
 SUB SetLayout(m)
@@ -772,7 +869,7 @@ END SUB
 SUB DrawSep
   LOCAL s$
   IF PIECE THEN s$ = "F1 line F2 para F5 all F4 hush ^S save" ELSE s$ = "F1 blk F2 run F3 stop F4 hush F5 clr"
-  IF PIECE AND IsScore() THEN s$ = "F5 play F4 hush ^S save Tab numbers"
+  IF PIECE AND IsScore() THEN s$ = "F5 play F4 hush Tab num ^U mute ^O solo"
   IF NUMM THEN s$ = "NUM arrows change, Tab next, Esc done"
   TEXT 0, SEPROW * FH, LEFT$(s$ + SPACE$(COLS), COLS), "LT", 1, 1, C_DIM, RGB(30, 30, 30)
 END SUB

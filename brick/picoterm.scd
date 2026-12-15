@@ -101,7 +101,7 @@ pollSerial = {
 				case
 				{ b == 30 } { frame = "" }
 				{ b == 6 } { if(skipAcks > 0) { skipAcks = skipAcks - 1 } { acks = acks + 1 } }
-				{ b == 10 or: { b == 13 } } { raw = "" }
+				{ b == 10 or: { b == 13 } } { if(raw.contains("Error")) { say.("MMBasic: " ++ raw.keep(200)) }; raw = "" }
 				{
 					raw = raw ++ b.asAscii;
 					// unframed text: the MMBasic console, picoterm isn't running
@@ -258,6 +258,10 @@ upload = { |path, run = true|
 	keys: { |codes| typed.add(codes) },
 	// light parts of the score on the calc: bytes of a T frame (calc 0.7). A newer set replaces a waiting one
 	light: { |bytes| if(up) { lights = bytes } },
+	// a slider of the score moved: put its new value into the text (calc 0.8)
+	slider: { |nth, old, new| queue.add("V" ++ nth ++ " " ++ old ++ " " ++ new) },
+	// nothing waits to be sent to the calc
+	idle: { up and: { awaiting.not } and: { queue.isEmpty } },
 	isUp: { up },
 	status: { say.("link " ++ if(up) { "up" } { "down" } ++ ", port " ++ if(port.isNil) { "closed" } { "open" } ++ ", queue " ++ queue.size ++ ", loop " ++ ticks) }
 );

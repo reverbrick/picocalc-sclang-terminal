@@ -203,6 +203,8 @@ computer with rustel.
 |---|---|
 | F5 (also F1, F2) | play the whole score; while it plays, update it |
 | Ctrl+S | save it to `/mnt/SDCARD/picoterm/pieces/NAME.strudel` |
+| Ctrl+U | mute the lane around the cursor (`$:`, `bass:`), or unmute it |
+| Ctrl+O | solo the lane, or take the solo off |
 | F4 hush | stop, letting the tail ring out |
 | F3 stop | stop now |
 
@@ -213,9 +215,24 @@ computer with rustel.
 - `samples("local:")` gives the score the banks in `/mnt/SDCARD/picoterm/samples`.
 - The calc holds 120 lines of 116 plain ASCII characters. A bigger score isn't
   opened, because saving it would cut it short.
-- Rustel is its own JACK client. It **bypasses BrickCollider's limiter and
-  LEVEL**, and its clock isn't synced to the mini tracks.
-- BrickCollider's PATCHES list doesn't show scores yet.
+- Mute and solo are Strudel's own marks, written into the score: `_bass:` is
+  muted, and while any lane is marked `Sbass:` only such lanes play. While a
+  score plays they take effect at once.
+- **Sliders on the Brick.** Each `slider(value, min, max, step)` of the playing
+  score, such as `.lpf(slider(800, 100, 4000, 10))`, gets a cell on
+  BrickCollider's SCORE page, named after its lane and what it controls. A move
+  on the Brick also changes the number in the text on the calc, so Ctrl+S keeps
+  it. It stays out of the text if you have since changed that number yourself.
+- **Tempo and bar are shared** with the mini tracks. `tempo 130` changes the
+  playing score, and a `setcps(...)` in the score sets the tempo of the mini
+  tracks each time it's played. If mini tracks are playing, a new score stays
+  silent until their next bar. On a recording, a score and a mini track stayed
+  within 6 ms of each other for 2 minutes. If the score was started first, a
+  mini track can be up to 20 ms off for the first 10 seconds.
+- Rustel's sound goes through BrickCollider's LEVEL, limiter and recorder. With
+  an older BrickCollider, whose scsynth has no inputs, it goes straight to the
+  output.
+- BrickCollider's PATCHES list shows scores too; A opens one on the calc.
 - Building rustel for the Brick (JACK output and a light reverb) is described in
   the sc-adat-appliance repo, `docs/audio/rustel-brick.md`.
 

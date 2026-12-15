@@ -41,6 +41,7 @@ running, or an error stopped it.
 | `RS P name US` | Open the piece view for piece `name`, empty (0.4) |
 | `RS L text US` | Add a line to the piece being opened (0.4) |
 | `RS T ... US` | Light parts of the open score (0.7): 6 bytes per light, each 160 + a value 0–93: line (2, base 94), column (2), length, time in 20 ms. No key has these codes, so the calc still sees keys pressed during this frame. |
+| `RS V n old new US` | The `n`-th `slider(` of the open score moved (0.8): replace its value `old` with `new`. Ignored if the text there isn't `old`. |
 | `RS A text US` | Add a line at the end of the open piece and mark it unsaved (0.4) |
 
 ## Host rules
