@@ -16,6 +16,7 @@ var dev = "/dev/ttyUSB0", logPath = "/tmp/picoterm/sclang.log", ready = "__picot
 var clock, port, up = false, lastHB = -100, acks = 0, skipAcks = 0, paused = false;
 var queue = List.new, awaiting = false, sentAt = 0, logPos = 0, rest = "", frame = nil, raw = "";
 var ticks = 0, lastOpen = -100, task, say, open, sendFrame, clean, enqueue, handle, evalCode;
+var wide = false;
 var lights, typed = List.new, pollSerial, pollLog, pump, upload, startBridge, runTask;
 
 // ---------------------------------------------------------------- server
@@ -43,7 +44,9 @@ open = {
 	port.notNil
 };
 
-sendFrame = { |payload| port.putAll([30] ++ payload.ascii ++ [31]) };
+// calc 0.10: what we send is 160 and up (text + 128), so the calc can tell it from
+// a key pressed at that moment. Older ones get plain text
+sendFrame = { |payload| port.putAll([30] ++ (payload.ascii + if(wide) { 128 } { 0 }) ++ [31]) };
 
 // printable ASCII only; never RS, US or Ctrl+C
 clean = { |line|
@@ -70,6 +73,8 @@ handle = { |f|
 	case
 	{ kind == $H } {
 		lastHB = Main.elapsedTime;
+		wide = (body.split($ )[1] ? "0.0").split($.).collect(_.asInteger);
+		wide = wide[0] > 0 or: { (wide[1] ? 0) >= 10 };
 		if(up.not) { up = true; say.("link up: " ++ body) };
 		skipAcks = skipAcks + 1;  // the calc ACKs every frame, this one included
 		sendFrame.("Sbrick");
@@ -143,7 +148,7 @@ pump = {
 	// lights go before text, but never into the middle of a piece
 	if(awaiting.not and: { up } and: { port.notNil } and: { lights.notNil } and: { queue.every { |q| q[0] == $O } }) {
 		acks = 0;
-		port.putAll([30, $T.ascii] ++ lights ++ [31]);
+		port.putAll([30, $T.ascii + if(wide) { 128 } { 0 }] ++ lights ++ [31]);
 		lights = nil; awaiting = true; sentAt = Main.elapsedTime;
 	};
 	if(awaiting.not and: { up } and: { port.notNil } and: { queue.notEmpty }) {

@@ -160,10 +160,17 @@ class Link:
         if not self.up:
             return False
         with self.wlock:
-            os.write(self.fd, bytes([RS]) + payload.encode("ascii", "replace") + bytes([US]))
+            os.write(self.fd, bytes([RS]) + self.encode(payload) + bytes([US]))
             if wait_ack and not self.acks.acquire(timeout=2.0):
                 self.log("[no ack from calc]")
         return True
+
+    def encode(self, payload):
+        """calc 0.10: text + 128, which no key has. Plain text for older ones."""
+        data = payload.encode("ascii", "replace")
+        m = re.match(r"picoterm (\d+)\.(\d+)", self.version)
+        wide = m is not None and (int(m[1]), int(m[2])) >= (0, 10)
+        return bytes(b + 128 for b in data) if wide else data
 
     def writer(self):
         while True:

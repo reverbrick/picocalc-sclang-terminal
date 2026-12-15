@@ -3,7 +3,7 @@
 ' mainboard USB-C (CH340 -> COM1 GP0/GP1); see PROTOCOL.md for framing.
 OPTION EXPLICIT
 OPTION DEFAULT INTEGER
-CONST VER$ = "0.9.0"
+CONST VER$ = "0.10.0"
 CONST COLS = 40, FH = 12
 CONST IW = 38, ORMAX = 18
 CONST OMAX = 200, LMAX = 120, LW = 120, HMAX = 20
@@ -54,6 +54,13 @@ DIM KQ$ LENGTH 255
 ' a playing score follows number changes: LPEND = change not sent yet
 DIM LIVE = 0, LPEND = 0, LT0 = 0, LT1 = 0
 
+' versions of MMBasic and of the keyboard's firmware, for the host's log ("?" if
+' this MMBasic can't tell)
+DIM MMV$ = STR$(MM.VER), KBV$ = "?"
+ON ERROR SKIP 1
+KBV$ = STR$(MM.INFO(BIOS))
+ON ERROR CLEAR
+
 OPTION BREAK 0
 OPTION CONSOLE SERIAL
 CLS C_BG
@@ -103,11 +110,11 @@ SUB HandleByte(c)
       LOOP
     ELSEIF c = RS THEN
       FR$ = ""
-    ELSEIF c < 160 AND (c > 127 OR LEFT$(FR$, 1) = "T") THEN
-      ' not part of the frame: text is below 128, lights are 160 and up
+    ELSEIF c < 160 THEN
+      ' a key pressed meanwhile: what the host sends is 160 and up (text + 128)
       IF LEN(KQ$) < 250 THEN KQ$ = KQ$ + CHR$(c)
     ELSEIF LEN(FR$) < 254 THEN
-      FR$ = FR$ + CHR$(c)
+      FR$ = FR$ + CHR$(c - 128)
     ENDIF
   ELSEIF c = RS THEN
     INFR = 1 : FR$ = ""
@@ -324,7 +331,7 @@ SUB AddLights(p$)
 END SUB
 
 FUNCTION LightVal(p$, n)
-  LightVal = ASC(MID$(p$, n, 1)) - 160
+  LightVal = ASC(MID$(p$, n, 1)) - 32
 END FUNCTION
 
 SUB ExpireLights
@@ -823,7 +830,7 @@ SUB SendCode(s$)
 END SUB
 
 SUB SendHello
-  PRINT CHR$(RS); "Hpicoterm "; VER$; CHR$(US);
+  PRINT CHR$(RS); "Hpicoterm "; VER$; " mm"; MMV$; " kb"; KBV$; CHR$(US);
   LASTHB = TIMER
 END SUB
 

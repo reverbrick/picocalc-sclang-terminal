@@ -19,7 +19,7 @@ Every message is a frame: `RS` (0x1E), one type letter, a payload, then `US`
 
 | Frame | Meaning |
 |---|---|
-| `RS H picoterm <ver> US` | Heartbeat, every 2 s while the program runs |
+| `RS H picoterm <ver> mm<MMBasic> kb<keyboard> US` | Heartbeat, every 2 s while the program runs. From 0.10 with the versions of MMBasic and of the keyboard's firmware (`?` if unknown) |
 | `RS C <code> US` | A code block to evaluate. Lines are separated by LF (0x0A). Any length. |
 | `RS C piece NAME.strudel LF line LF line ... US` | Play a whole Strudel score through rustel (0.5). Older versions send `piece` without the name. |
 | `RS W name LF line LF line ... US` | Save the piece view's text as piece `name` (0.4) |
@@ -30,6 +30,11 @@ Anything else from the calc is the MMBasic console itself: the program isn't
 running, or an error stopped it.
 
 ### Host to calc
+
+If the calc's version is 0.10 or later, add 128 to every byte between `RS` and
+`US`, except the light values of a `T` frame, which are 160 and up already. Keys
+are below 160, so the calc can tell them apart (see the last section). The table
+shows the bytes without the 128.
 
 | Frame | Meaning |
 |---|---|
@@ -61,10 +66,10 @@ running, or an error stopped it.
 `host/picoterm_host.py` follows these rules and is the reference for the
 bridge.
 
-## Known limitation
+## Keys during a frame
 
-The keyboard and the serial port share MMBasic's single input queue. A key
+The keyboard and the serial port share MMBasic's single input queue, so a key
 pressed while a frame is arriving (about 17 ms for 200 characters) ends up
-inside that frame and is lost from the editor. From 0.7 this is only so for
-character keys during text frames: arrows and function keys (128 and up), and any
-key during a `T` frame, are sorted out and handled.
+inside it. From 0.10 the calc sorts these keys out by their code, below 160, and
+handles them after the frame. Before that, a character key pressed during a text
+frame was lost and showed up in the received text.
