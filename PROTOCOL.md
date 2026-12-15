@@ -19,9 +19,11 @@ Every message is a frame: `RS` (0x1E), one type letter, a payload, then `US`
 
 | Frame | Meaning |
 |---|---|
-| `RS H picoterm <ver> mm<MMBasic> kb<keyboard> US` | Heartbeat, every 2 s while the program runs. From 0.10 with the versions of MMBasic and of the keyboard's firmware (`?` if unknown) |
+| `RS H picoterm <ver> mm<MMBasic> kb<keyboard> bat<percent> US` | Heartbeat, every 2 s while the program runs. From 0.10 with the versions of MMBasic and of the keyboard's firmware (`?` if unknown), from 0.14 with the calc's battery (`-1` if unknown) |
 | `RS C <code> US` | A code block to evaluate. Lines are separated by LF (0x0A). Any length. |
-| `RS C piece NAME.strudel LF line LF line ... US` | Play a whole Strudel score through rustel (0.5). Older versions send `piece` without the name. |
+| `RS C piece NAME.strudel LF line LF line ... US` | Play a whole Strudel score through rustel (0.5). Older versions send `piece` without the name. From 0.14 a word follows the name: `play`, `live` (an edit or a mute while it plays: lanes change on the bar) or `hold` (at once). |
+| `RS C hist NAME.strudel back LF line ... US` | The version played before this text, or with `next` the one after. Comes back as an opened score, then `M` (0.14) |
+| `RS C dice NAME.strudel <line> LF line ... US` | Write the lane around that line (from 0) anew. Comes back as `R` and `I` frames (0.14) |
 | `RS W name LF line LF line ... US` | Save the piece view's text as piece `name` (0.4) |
 | `RS B US` | The program is ending (the user pressed Ctrl+C) |
 | `ACK` (0x06), not framed | The calc has processed one host frame |
@@ -39,13 +41,15 @@ shows the bytes without the 128.
 | Frame | Meaning |
 |---|---|
 | `RS O <text> US` | One line of output for the output pane, at most 200 characters, printable ASCII only. The calc wraps it to 40 columns and colours it: lines from `ERROR` or `FAILURE` up to a `^^` line are errors (inverse, or red with `AMBER = 0`); `WARNING` and `-> ` lines are brighter. |
-| `RS S <name> US` | Host status, shown in the status bar as `host:<name>` (up to 7 characters fit). The usual reply to a heartbeat. |
+| `RS S <name> US` | Host status, shown in the status bar as `host:<name>` (up to 7 characters fit) if the calc's battery can't be read. The usual reply to a heartbeat. |
 | `RS X US` | Clear the output pane |
 | `RS E text US` | Replace the input with one line of text, for editing (0.3) |
 | `RS G text US` | Add a line to the input and switch to block mode (0.3) |
 | `RS P name US` | Open the piece view for piece `name`, empty (0.4) |
 | `RS L text US` | Add a line to the piece being opened (0.4) |
 | `RS T ... US` | Light parts of the open score (0.7): 6 bytes per light, each 160 + a value 0–93: line (2, base 94), column (2), length, time in 20 ms. No key has these codes, so the calc still sees keys pressed during this frame. |
+| `RS R j n m US`, `RS I text US` | Replace `n` lines of the open score, from line `j` (counted from 0), by `m` lines, which follow as `I` frames (0.14). If the score plays, the calc then sends it again. |
+| `RS M US` | What was just opened isn't in its file: show it as unsaved (0.14) |
 | `RS V n old new US` | The `n`-th `slider(` of the open score moved (0.8): replace its value `old` with `new`. Ignored if the text there isn't `old`. |
 | `RS A text US` | Add a line at the end of the open piece and mark it unsaved (0.4) |
 
