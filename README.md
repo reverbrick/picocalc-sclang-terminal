@@ -206,6 +206,8 @@ computer with rustel.
 | F4 hush | stop, letting the tail ring out |
 | F3 stop | stop now |
 
+- The parts of the score that sound light up, as in rustel Studio. When you
+  change the text the lights stop until you play it again.
 - Playing doesn't save. A score with an error leaves the last good one playing,
   and the error shows in red below the score.
 - `samples("local:")` gives the score the banks in `/mnt/SDCARD/picoterm/samples`.

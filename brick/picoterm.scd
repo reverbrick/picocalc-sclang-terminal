@@ -16,7 +16,7 @@ var dev = "/dev/ttyUSB0", logPath = "/tmp/picoterm/sclang.log", ready = "__picot
 var clock, port, up = false, lastHB = -100, acks = 0, skipAcks = 0, paused = false;
 var queue = List.new, awaiting = false, sentAt = 0, logPos = 0, rest = "", frame = nil, raw = "";
 var ticks = 0, lastOpen = -100, task, say, open, sendFrame, clean, enqueue, handle, evalCode;
-var pollSerial, pollLog, pump, upload, startBridge, runTask;
+var lights, typed = List.new, pollSerial, pollLog, pump, upload, startBridge, runTask;
 
 // ---------------------------------------------------------------- server
 // Same setup as the development bridge (host/picoterm_host.py, INIT):
@@ -139,6 +139,13 @@ pollLog = {
 // one frame in flight: wait for the calc's ACK (or 2 s) before the next
 pump = {
 	if(awaiting and: { acks > 0 or: { Main.elapsedTime - sentAt > 2 } }) { awaiting = false };
+	if(awaiting.not and: { up } and: { port.notNil } and: { typed.notEmpty }) { port.putAll(typed.removeAt(0)) };
+	// lights go before text, but never into the middle of a piece
+	if(awaiting.not and: { up } and: { port.notNil } and: { lights.notNil } and: { queue.every { |q| q[0] == $O } }) {
+		acks = 0;
+		port.putAll([30, $T.ascii] ++ lights ++ [31]);
+		lights = nil; awaiting = true; sentAt = Main.elapsedTime;
+	};
 	if(awaiting.not and: { up } and: { port.notNil } and: { queue.notEmpty }) {
 		acks = 0;
 		sendFrame.(queue.removeAt(0));
@@ -154,7 +161,7 @@ runTask = {
 			ticks = ticks + 1;
 			if(paused.not) {
 				try { pollSerial.() } { |e| e.reportError; port = nil };
-				if(ticks % 10 == 0 and: { ~rsPoll.notNil }) { try { ~rsPoll.value } { |e| e.reportError } };
+				if(~rsPoll.notNil) { try { ~rsPoll.value } { |e| e.reportError } };
 				try { pollLog.(); pump.() } { |e| e.reportError };
 			};
 			0.01.wait;
@@ -248,7 +255,9 @@ upload = { |path, run = true|
 	// add lines at the end of the piece open on the calc
 	append: { |lines| lines.do { |l| queue.add("A" ++ clean.(l).keep(200)) } },
 	// type on the calc: its program reads serial bytes as keys (for tests; codes in picoterm.bas)
-	keys: { |codes| if(up and: { awaiting.not }) { port.putAll(codes) } },
+	keys: { |codes| typed.add(codes) },
+	// light parts of the score on the calc: bytes of a T frame (calc 0.7). A newer set replaces a waiting one
+	light: { |bytes| if(up) { lights = bytes } },
 	isUp: { up },
 	status: { say.("link " ++ if(up) { "up" } { "down" } ++ ", port " ++ if(port.isNil) { "closed" } { "open" } ++ ", queue " ++ queue.size ++ ", loop " ++ ticks) }
 );

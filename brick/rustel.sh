@@ -5,7 +5,8 @@
 #   rustel.sh stop     stop, letting the tail ring out
 #   rustel.sh kill     stop now
 #   rustel.sh status
-# Messages are appended to $D/log; rustel.scd forwards them to the calc.
+# Messages are appended to $D/log, note events to $D/ui (JSON lines, see rustel's
+# docs/integrations.md). rustel.scd reads both, and empties them when they get big.
 BIN=/mnt/SDCARD/rustel/rustel
 BC=/mnt/SDCARD/BrickCollider
 SAMPLES=/mnt/SDCARD/picoterm/samples
@@ -21,13 +22,11 @@ start)
   [ -x $BIN ] || fail "rustel isn't installed ($BIN)"
   [ -f $D/score.strudel ] || fail "no score to play"
   pidof jackd >/dev/null || fail "no jackd: start BrickCollider"
-  # the log is in RAM: start over when it gets big
-  [ -f $D/log ] && [ "$(wc -c < $D/log)" -gt 500000 ] && : > $D/log
   export LD_LIBRARY_PATH=$BC/lib:/usr/lib:/lib JACK_NO_AUDIO_RESERVATION=1
   export HOME=/mnt/SDCARD/rustel/home RUSTEL_NO_UPDATE_CHECK=1
   export RUSTEL_JACK_CONNECT=system:playback_1,system:playback_2
   start-stop-daemon -S -b -m -p $D/pid -x /bin/sh -- -c \
-    "exec $BIN play $D/score.strudel --watch --plain --output jack --allow-local-samples $SAMPLES >> $D/log 2>&1"
+    "exec $BIN play $D/score.strudel --watch --ui-events --plain --output jack --allow-local-samples $SAMPLES 2>> $D/log >> $D/ui"
   ;;
 stop|kill)
   alive || { rm -f $D/pid; exit 0; }

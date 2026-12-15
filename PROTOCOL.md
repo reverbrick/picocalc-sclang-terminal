@@ -40,6 +40,7 @@ running, or an error stopped it.
 | `RS G text US` | Add a line to the input and switch to block mode (0.3) |
 | `RS P name US` | Open the piece view for piece `name`, empty (0.4) |
 | `RS L text US` | Add a line to the piece being opened (0.4) |
+| `RS T ... US` | Light parts of the open score (0.7): 6 bytes per light, each 160 + a value 0–93: line (2, base 94), column (2), length, time in 20 ms. No key has these codes, so the calc still sees keys pressed during this frame. |
 | `RS A text US` | Add a line at the end of the open piece and mark it unsaved (0.4) |
 
 ## Host rules
@@ -63,4 +64,6 @@ bridge.
 
 The keyboard and the serial port share MMBasic's single input queue. A key
 pressed while a frame is arriving (about 17 ms for 200 characters) ends up
-inside that frame and is lost from the editor.
+inside that frame and is lost from the editor. From 0.7 this is only so for
+character keys during text frames: arrows and function keys (128 and up), and any
+key during a `T` frame, are sorted out and handled.

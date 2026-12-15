@@ -3,7 +3,7 @@
 ' mainboard USB-C (CH340 -> COM1 GP0/GP1); see PROTOCOL.md for framing.
 OPTION EXPLICIT
 OPTION DEFAULT INTEGER
-CONST VER$ = "0.6.0"
+CONST VER$ = "0.7.0"
 CONST COLS = 40, FH = 12
 CONST IW = 38, ORMAX = 18
 CONST OMAX = 200, LMAX = 120, LW = 120, HMAX = 20
@@ -43,6 +43,14 @@ DIM HOST$ = "--"
 DIM k$, i, quit = 0
 ' number mode: NS, NN = start and length of the selected number on line CL
 DIM NUMM = 0, NS = 0, NN = 0, NDEC = 0
+' lights: the parts of a score that sound now (line, column, length, end time).
+' HLOK = the text is still the one that was sent, so the positions fit
+CONST HMX = 40
+DIM HL(HMX - 1), HC(HMX - 1), HW(HMX - 1), HE(HMX - 1)
+DIM HN = 0, HLOK = 0
+DIM C_LIT = RGB(0, 90, 170)
+' keys that arrived in the middle of a frame
+DIM KQ$ LENGTH 255
 ' a playing score follows number changes: LPEND = change not sent yet
 DIM LIVE = 0, LPEND = 0, LT0 = 0, LT1 = 0
 
@@ -65,6 +73,7 @@ DO
     ENDIF
     ' full redraws wait for a pause, so a piece arriving line by line draws once
     IF IDIRTY = 1 OR (IDIRTY = 2 AND TIMER - LASTIN > 60) THEN DrawInput
+    IF HN > 0 THEN ExpireLights
     IF SDIRTY THEN DrawStatus
     IF LPEND THEN
       IF TIMER - LT1 > 250 OR TIMER - LT0 > 700 THEN SendScore
@@ -83,12 +92,20 @@ END
 
 ' ---------------------------------------------------------------- input bytes
 SUB HandleByte(c)
+  LOCAL b
   IF INFR THEN
     IF c = US THEN
       INFR = 0
       HandleFrame FR$
+      DO WHILE KQ$ <> ""
+        b = ASC(KQ$) : KQ$ = MID$(KQ$, 2)
+        HandleKey b
+      LOOP
     ELSEIF c = RS THEN
       FR$ = ""
+    ELSEIF c < 160 AND (c > 127 OR LEFT$(FR$, 1) = "T") THEN
+      ' not part of the frame: text is below 128, lights are 160 and up
+      IF LEN(KQ$) < 250 THEN KQ$ = KQ$ + CHR$(c)
     ELSEIF LEN(FR$) < 254 THEN
       FR$ = FR$ + CHR$(c)
     ENDIF
@@ -129,6 +146,8 @@ SUB HandleFrame(f$)
         L$(LCNT) = LEFT$(p$, LW - 4) : LCNT = LCNT + 1
       ENDIF
       IDIRTY = 2
+    CASE "T"
+      IF HLOK THEN AddLights p$
     CASE "A"
       ' lines added to the open piece (keep)
       IF PIECE AND LCNT < LMAX THEN
@@ -275,8 +294,67 @@ SUB ClearInput
   LOCAL j
   FOR j = 0 TO LCNT - 1 : L$(j) = "" : NEXT
   LCNT = 1 : CL = 0 : CC = 0 : ITOPL = 0 : HPOS = HCNT : IDIRTY = 2
-  LIVE = 0 : LPEND = 0
+  LIVE = 0 : LPEND = 0 : HLOK = 0 : HN = 0
   IF NUMM THEN NumOff
+END SUB
+
+' ---------------------------------------------------------------- lights
+' p$: 6 bytes per light, each 160 + 0..93: line (2), column (2), length,
+' time in 20 ms
+SUB AddLights(p$)
+  LOCAL n, m, j, c, w, t
+  FOR n = 1 TO LEN(p$) - 5 STEP 6
+    j = LightVal(p$, n) * 94 + LightVal(p$, n + 1)
+    c = LightVal(p$, n + 2) * 94 + LightVal(p$, n + 3)
+    w = LightVal(p$, n + 4)
+    t = TIMER + LightVal(p$, n + 5) * 20
+    m = 0
+    DO WHILE m < HN
+      IF HL(m) = j AND HC(m) = c THEN EXIT DO
+      m = m + 1
+    LOOP
+    IF m < HMX THEN
+      HL(m) = j : HC(m) = c : HW(m) = w : HE(m) = t
+      IF m = HN THEN HN = HN + 1
+      DrawSpan j, c, w, 1
+    ENDIF
+  NEXT
+END SUB
+
+FUNCTION LightVal(p$, n)
+  LightVal = ASC(MID$(p$, n, 1)) - 160
+END FUNCTION
+
+SUB ExpireLights
+  LOCAL m, j, c, w
+  m = 0
+  DO WHILE m < HN
+    IF TIMER >= HE(m) THEN
+      j = HL(m) : c = HC(m) : w = HW(m)
+      HN = HN - 1
+      HL(m) = HL(HN) : HC(m) = HC(HN) : HW(m) = HW(HN) : HE(m) = HE(HN)
+      DrawSpan j, c, w, 0
+    ELSE
+      m = m + 1
+    ENDIF
+  LOOP
+END SUB
+
+' part of a score line, lit or as usual
+SUB DrawSpan(j, c, w, lit)
+  LOCAL off, a, n, y
+  IF j < ITOPL OR j >= ITOPL + IROWS OR j >= LCNT THEN EXIT SUB
+  off = RowOff(j) : a = c - off : n = w
+  IF a < 0 THEN n = n + a : a = 0
+  IF a + n > IW THEN n = IW - a
+  IF n <= 0 THEN EXIT SUB
+  y = (ITOP + j - ITOPL) * FH
+  IF lit THEN
+    TEXT (2 + a) * 8, y, MID$(L$(j), off + a + 1, n), "LT", 1, 1, C_RES, C_LIT
+  ELSE
+    TEXT (2 + a) * 8, y, MID$(L$(j), off + a + 1, n), "LT", 1, 1, C_IN, C_BG
+  ENDIF
+  IF j = CL THEN DrawCursor
 END SUB
 
 ' ---------------------------------------------------------------- number mode
@@ -473,6 +551,8 @@ FUNCTION PieceKey(c)
 END FUNCTION
 
 SUB Touched
+  HLOK = 0
+  IF HN > 0 THEN HN = 0 : IDIRTY = 2
   IF PMOD = 0 THEN PMOD = 1 : SDIRTY = 1
 END SUB
 
@@ -540,6 +620,7 @@ END SUB
 SUB SendScore
   LOCAL j
   LPEND = 0
+  HLOK = IsScore()
   PRINT CHR$(RS); "Cpiece";
   IF IsScore() THEN PRINT " "; PNAME$;
   FOR j = 0 TO LCNT - 1 : PRINT CHR$(10); L$(j); : NEXT
@@ -711,14 +792,26 @@ SUB DrawRow(j)
   ELSE
     p$ = ". "
   ENDIF
-  off = 0
-  IF j = CL AND CC >= IW THEN off = CC - IW + 1
+  off = RowOff(j)
   s$ = MID$(L$(j), off + 1, IW)
   TEXT 0, y, p$ + s$ + SPACE$(IW - LEN(s$)), "LT", 1, 1, col, C_BG
-  IF j = CL AND NUMM THEN
-    TEXT (2 + NS - off) * 8, y, MID$(L$(j), NS + 1, NN), "LT", 1, 1, C_BG, C_WARN
-  ELSEIF j = CL THEN
-    s$ = MID$(L$(j), CC + 1, 1)
+  IF j = CL THEN DrawCursor
+END SUB
+
+' horizontal scroll of line j: only the cursor line scrolls
+FUNCTION RowOff(j)
+  RowOff = 0
+  IF j = CL AND CC >= IW THEN RowOff = CC - IW + 1
+END FUNCTION
+
+' the cursor, or the selected number
+SUB DrawCursor
+  LOCAL y, off, s$
+  y = (ITOP + CL - ITOPL) * FH : off = RowOff(CL)
+  IF NUMM THEN
+    TEXT (2 + NS - off) * 8, y, MID$(L$(CL), NS + 1, NN), "LT", 1, 1, C_BG, C_WARN
+  ELSE
+    s$ = MID$(L$(CL), CC + 1, 1)
     IF s$ = "" THEN s$ = " "
     TEXT (2 + CC - off) * 8, y, s$, "LT", 1, 1, C_BG, C_CUR
   ENDIF
@@ -740,5 +833,6 @@ SUB DrawInput
       ENDIF
     NEXT
   ENDIF
+  FOR r = 0 TO HN - 1 : DrawSpan HL(r), HC(r), HW(r), 1 : NEXT
   IDIRTY = 0
 END SUB
