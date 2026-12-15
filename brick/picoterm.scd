@@ -1,7 +1,7 @@
 // picoterm on the Brick: server setup and the serial bridge, inside the
 // picoterm sclang daemon (started by picoterm.sh, stdout -> /tmp/picoterm/sclang.log).
 //
-// The bridge reads frames from the PicoCalc on /dev/ttyUSB0 (CH340), evaluates
+// The bridge reads frames from the PicoCalc on /dev/ttyUSB* (CH340), evaluates
 // code blocks the way sclang's terminal does, and forwards sclang's output by
 // following its own log file. Protocol: PROTOCOL.md. Stop-all (CmdPeriod)
 // empties every TempoClock's queue, so the bridge's routine is restarted after
@@ -39,6 +39,8 @@ say = { |msg| ("[picoterm] " ++ msg).postln };
 
 open = {
 	if(port.notNil) { try { port.close } };
+	// after a replug the calc may have another number: the newest one is it
+	dev = "/dev/ttyUSB*".pathMatch.sort.last ? dev;
 	port = try { SerialPort(dev, 115200, crtscts: false) } { nil };
 	lastOpen = Main.elapsedTime;
 	port.notNil
@@ -165,7 +167,9 @@ runTask = {
 		loop {
 			ticks = ticks + 1;
 			if(paused.not) {
-				try { pollSerial.() } { |e| e.reportError; port = nil };
+				try { pollSerial.() } { |e|
+					// unplugged. Closed, so that the calc gets the same name again
+					say.("the calc was unplugged"); try { port.close }; port = nil };
 				if(~rsPoll.notNil) { try { ~rsPoll.value } { |e| e.reportError } };
 				try { pollLog.(); pump.() } { |e| e.reportError };
 			};
