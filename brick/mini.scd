@@ -35,7 +35,7 @@
 var drums = [\bd, \sd, \hh, \oh, \cp, \rim, \lt, \mt, \ht, \cb];
 var insts = (bass: 3, lead: 5, pad: 4, pluck: 5, bell: 6);  // default octaves
 var cmds = [\tempo, \hush, \stop, \play, \scale, \root, \tracks, \sounds, \set, \samples, \banks,
-	\mute, \unmute, \solo, \unsolo, \keep, \scene, \scenes, \piece, \song, \edit, \open, \pieces, \gen];
+	\mute, \unmute, \solo, \unsolo, \keep, \scene, \scenes, \piece, \song, \edit, \open, \pieces, \gen, \help];
 var piecesDir = "/mnt/SDCARD/picoterm/pieces";
 var checkMini, atCycle, splitLine, piecePath, readPiece, readScene, runScene, keepScene, logLine, playSong, stopTrack, startTrack, cleanName;
 var optKeys = (amp: \amp, oct: \octave, cut: \cut, res: \res, rel: \rel, pan: \pan, legato: \legato,
@@ -46,7 +46,7 @@ var bankBuf, scanSamples, loadBanks, wordsOf;
 // Brick. While it's loaded, group g plays to audio bus 1000 + 2g and reads its knobs
 // from control buses 16000 + 4g; otherwise tracks play straight to the output.
 var groupOf = (bass: 1, lead: 2, pad: 3, pluck: 4, bell: 5), routeKeys, patchFile = "/tmp/brickcollider/patch", minisPath = "/tmp/picoterm/minis";
-var isTrack, isMiniLine, err, parseLine, playTrack, defs;
+var isTrack, isMiniLine, help, hasFile, err, parseLine, playTrack, defs;
 
 // ---------------------------------------------------------------- sounds
 defs = [
@@ -397,11 +397,21 @@ parseLine = { |line|
 	{ w == "open" or: { w == "piece" and: { rest.notEmpty } } } { if(rest.isEmpty) { err.("open NAME") } { ~ptmOpen.(rest[0]) } }
 	{ w == "piece" } { "piece " ++ ~ptmPiece }
 	{ w == "pieces" } {
-		var names = PathName(piecesDir).files.select { |p| p.extension == "txt" }.collect(_.fileNameWithoutExtension).sort;
-		if(~rsOpen.notNil) { names = names ++ PathName(piecesDir).files.select { |p| p.extension == "strudel" }.collect(_.fileName).sort };
-		names.join(" ").postln; names.size.asString ++ " pieces"
+		var of = { |ext| PathName(piecesDir).files.select { |p| p.extension == ext }.collect(_.fileNameWithoutExtension).sort };
+		var pieces = of.("txt"), scores = if(~rsOpen.notNil) { of.("strudel") } { [] };
+		if(scores.notEmpty) {
+			// a piece of the same name comes first in `open`: then the score needs its ending
+			("scores: " ++ scores.collect { |n| if(pieces.includesEqual(n)) { n ++ ".strudel" } { n } }.join(" ")).postln
+		};
+		("pieces: " ++ pieces.join(" ")).postln; "open NAME"
 	}
 	{ w == "gen" } { if(~gen.isNil) { err.("gen needs rustel on the Brick") } { ~gen.(rest) } }
+	{ w == "help" } {
+		var topic = (rest[0] ? "help").asSymbol;
+		if(help[topic].isNil) { err.("help: " ++ help.keys.asArray.sort.reject(_ == \help).join(" ")) } {
+			help[topic].do(_.postln); if(topic == \help) { "help TOPIC" } { "help " ++ topic }
+		}
+	}
 	{ w == "song" } { playSong.(rest) }
 	{ w == "edit" } {
 		var n = (rest[0] ? "").asSymbol, lines;
@@ -419,7 +429,72 @@ parseLine = { |line|
 	}
 };
 
+// ---------------------------------------------------------------- help
+// For the calc's screen: lines of 40 characters at most, and at most 14 of them
+help = (
+	help: [
+		"open tides      open a score, then F5",
+		"pieces          all scores and pieces",
+		"gen dub         write a new score",
+		"gen song dub    write a whole track",
+		"tempo 120       change the speed",
+		"hush            stop everything (F4)",
+		"Esc leaves a score, Ctrl+S saves it",
+		"More: help gen, help keys, help mix,",
+		"      help mini"
+	],
+	gen: [
+		"gen STYLE       a new loop",
+		"gen song STYLE  a new track with parts",
+		"gen STYLE 7802  that number again",
+		"gen same        new one, same style",
+		"gen like        a variation",
+		"gen back        the one before",
+		"Styles: silk broken half haze",
+		"        dub acid wonk steps"
+	],
+	keys: [
+		"In a score:",
+		"F5        play, or update",
+		"F4        stop       Esc     leave",
+		"Ctrl+S    save       Ctrl+Z  undo",
+		"Shift+F2  new one, same style",
+		"Shift+F3  variation",
+		"Shift+F4  the one before",
+		"Shift+F5  mute the lane",
+		"Ctrl+D    write the lane anew",
+		"Ctrl+Q W E R  scene A B C D",
+		"Ctrl+P N  version before, after",
+		"Tab       next number, then arrows"
+	],
+	mix: [
+		"On the Brick: L1/R1 page, 16 knobs.",
+		"In a score, then F5:",
+		"// mix: synth_fx .6 delay_fb .5",
+		"// mix D: reverb .5        in scene D",
+		"// move synth_filt: -.5 0 D",
+		"kick bass synth perc       0 to 1",
+		"and each with _filt        -1 to 1",
+		"  _drive _fx               0 to 1",
+		"delay_time d8th  delay_fb  delay_mix",
+		"reverb  rev_size  synth_duck",
+		"mod1_dest synth_filt  mod1_rate .1",
+		"mod1_shape drift  mod1_depth .3"
+	],
+	mini: [
+		"d1 bd ~ sd ~    a drum track, d1 to d9",
+		"bass 0 ~ 3 5    notes, by scale degree",
+		"d2 hh*8 # amp 0.2     with options",
+		"stop d2   play d2   mute d2   solo d2",
+		"scale minor     root 2",
+		"tracks          what plays",
+		"sounds          what there is",
+		"banks b         samples starting with b"
+	]
+);
+
 // ---------------------------------------------------------------- pieces
+hasFile = { |name, ext| name.asString.notEmpty and: { name.asString.includes($/).not } and: { File.exists(piecesDir +/+ name ++ ext) } };
 cleanName = { |n| n.asString.select { |c| c.isAlphaNum or: { "_-".includes(c) } } };
 piecePath = { |name| if(File.exists(piecesDir).not) { ("mkdir -p " ++ piecesDir.shellQuote).systemCmd }; piecesDir +/+ (name ? ~ptmPiece) ++ ".txt" };
 readPiece = { |name| var p = piecePath.(name); if(File.exists(p)) { File.readAllString(p).split($\n).collect { |l| l.reject { |c| c == $\r } } } { [] } };
@@ -478,7 +553,10 @@ keepScene = { |name|
 };
 // open a piece: it becomes the current one, and the calc shows it (piece view)
 ~ptmOpen = { |name|
-	var lines, p, score = ~rsIs !? { ~rsIs.(name) } ? false;
+	var lines, p, score;
+	// a score's name is enough, unless there is a piece called the same
+	if(~rsIs.notNil and: { hasFile.(name, ".txt").not } and: { hasFile.(name, ".strudel") }) { name = name.asString ++ ".strudel" };
+	score = ~rsIs !? { ~rsIs.(name) } ? false;
 	name = if(score) { name } { cleanName.(name) };
 	case { score } { ~rsOpen.(name) }   // NAME.strudel: rustel.scd
 	{ name.isEmpty } { err.("open NAME") } {

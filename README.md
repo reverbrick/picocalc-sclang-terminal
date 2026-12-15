@@ -120,6 +120,7 @@ lead2 0 2 4 [7 9] # oct 6    a second lead
 scale minor | root 2         for all melodic tracks
 stop d2 | play d2 | hush     stop / restart / stop all tracks
 tracks | sounds              list them
+help                         the main commands; help gen, keys, mix, mini
 set cutoff 0.4               /n_set on BrickCollider's patch (group 1), raw value
 ```
 
@@ -141,7 +142,7 @@ lines, with blank lines between paragraphs. A paragraph that starts with
 [examples/demo.txt](examples/demo.txt).
 
 **Open a piece** from BrickCollider's PROGRAMS → PATCHES list (pieces come
-after the patches; A opens one), or type `open NAME` on the calc. A new name
+after the patches; A opens one), or type `open NAME` on the calc (a score doesn't need its `.strudel`). A new name
 makes a new piece. The calc switches to its piece view: the piece fills the
 screen, with the last output lines below it.
 
