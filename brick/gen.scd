@@ -265,7 +265,8 @@ build = { |style, seed, like, cps, roll|
 };
 
 // ---------------------------------------------------------------- styles for the mixer
-// dub, acid, wonk and steps leave the delay and reverb to BrickCollider's bc_score: the
+// Notes that overlap cost the Brick most, and too many are dropouts. So chords have
+// three notes and the bed two. dub, acid, wonk and steps leave the delay and reverb to BrickCollider's bc_score: the
 // score has the sends, the ducking and the LFOs in its "// mix" lines. Each lane has random
 // numbers of its own, so that one can be written anew without the others.
 newStyles = [\dub, \acid, \wonk, \steps];
@@ -348,10 +349,10 @@ make = { |style, seed, like, cps, roll|
 
 	if(order[style].includes(\chord)) {
 		r = role.(\chord); x = r.from(if(style == \dub) { [[3, 11], [3, 6, 11], [2, 5, 11], [3, 10], [6, 9, 14]] } { [[2, 5], [3, 13], [6, 12, 14], [2, 7, 13]] });
-		add.("", if(style == \dub) { "// chord: short; the delay on the Brick makes it long" } { "// chord: into the delay" }, "chord: note(" ++ chordText.(voiced.(r, root, scale, roots)) ++ ")",
+		add.("", if(style == \dub) { "// chord: short; the delay on the Brick makes it long" } { "// chord: into the delay" }, "chord: note(" ++ chordText.(voiced.(r, root, scale, roots).collect { |c| c.drop(1) }) ++ ")",
 			"  .struct(\"" ++ pat.(x, "x") ++ "\")", "  .s(\"supersaw\").unison(3).detune(" ++ num.(r.between(0.06, 0.16)) ++ ").hpf(220)",
 			"  .lpf(slider(" ++ r.from([600, 700, 900]) ++ ",200,5000,10)).lpq(" ++ r.from([2, 4, 6]) ++ ")", "  .lpenv(" ++ num.(r.between(1, 2.2), 0.1) ++ ").lpdecay(" ++ num.(r.between(0.06, 0.12)) ++ ").lpsustain(.1)",
-			"  .decay(" ++ num.(r.between(0.12, 0.22)) ++ ").sustain(0)", "  .gain(slider(.25,0,.6,.01)).orbit(3)");
+			"  .decay(" ++ num.(r.between(0.12, 0.22)) ++ ").sustain(0)", "  .gain(slider(.28,0,.6,.01)).orbit(3)");
 	};
 	if(style == \acid) {
 		r = role.(\acid);
@@ -394,16 +395,16 @@ make = { |style, seed, like, cps, roll|
 			"  .gain(\"" ++ lev.({ |i| if(kick.includes(i) or: { snare.includes(i) }) { 0 } { if(x.includes(i % 8)) { 0.06 } { 0.03 } } }) ++ "\")", "  .postgain(slider(.4,0,1.5,.01)).orbit(6)");
 	};
 	r = role.(\bed);
-	add.("", "bed: note(" ++ chordText.(voiced.(r, root, scale, roots)) ++ ")", "  .s(\"supersaw\").unison(3).detune(" ++ num.(r.between(0.08, 0.18)) ++ ").hpf(220)", "  .lpf(slider(" ++ r.from([400, 500, 600]) ++ ",200,4000,10))",
-		"  .attack(" ++ num.(r.between(0.2, 0.6), 0.1) ++ ").release(" ++ num.(r.between(0.5, 1), 0.1) ++ ")", "  .gain(slider(" ++ if(style == \dub) { ".05" } { ".06" } ++ ",0,.2,.005)).orbit(4)");
+	add.("", "bed: note(" ++ chordText.(voiced.(r, root, scale, roots).collect { |c| c[[0, 2]] }) ++ ")", "  .s(\"supersaw\").unison(3).detune(" ++ num.(r.between(0.08, 0.18)) ++ ").hpf(220)", "  .lpf(slider(" ++ r.from([400, 500, 600]) ++ ",200,4000,10))",
+		"  .attack(" ++ num.(r.between(0.2, 0.6), 0.1) ++ ").release(" ++ num.(r.between(0.2, 0.4), 0.1) ++ ")", "  .gain(slider(" ++ if(style == \dub) { ".07" } { ".08" } ++ ",0,.2,.005)).orbit(4)");
 	out.asArray
 };
 // the mixer for each style: sends, a little ducking, the delay, one slow LFO
 mixes = (
 	dub: ["synth_fx .6 perc_fx .35 synth_duck .2", "delay_time d8th delay_fb .6 delay_tone .4 delay_mix .5", "reverb .4 rev_size .8", "mod1_dest delay_tone mod1_shape drift mod1_rate .08 mod1_depth .3"],
-	acid: ["synth_fx .3 perc_fx .25 synth_drive .15", "synth_duck .2 delay_time d8th delay_fb .4", "reverb .25 rev_size .5", "mod1_dest synth_fx mod1_shape sine mod1_rate .06 mod1_depth .2"],
-	wonk: ["synth_fx .4 perc_fx .25 bass_drive .15", "synth_duck .25 delay_time 8th delay_fb .35", "reverb .3 rev_size .55", "mod1_dest synth_filt mod1_shape drift mod1_rate .1 mod1_depth -.15"],
-	steps: ["synth_fx .5 perc_fx .3 bass_drive .1", "synth_duck .2 perc_duck .15 delay_time d4th delay_fb .5", "reverb .35 rev_size .75", "mod1_dest perc_filt mod1_shape drift mod1_rate .1 mod1_depth .15"]
+	acid: ["synth_fx .3 perc_fx .25 synth_drive .15 synth .6", "synth_duck .2 delay_time d8th delay_fb .4", "reverb .25 rev_size .5", "mod1_dest synth_fx mod1_shape sine mod1_rate .06 mod1_depth .2"],
+	wonk: ["synth_fx .4 perc_fx .25 bass_drive .15 bass .6", "synth_duck .25 delay_time 8th delay_fb .35", "reverb .3 rev_size .55", "mod1_dest synth_filt mod1_shape drift mod1_rate .1 mod1_depth -.15"],
+	steps: ["synth_fx .5 perc_fx .3 bass_drive .1 bass .6", "synth_duck .2 perc_duck .15 delay_time d4th delay_fb .5", "reverb .35 rev_size .75", "mod1_dest perc_filt mod1_shape drift mod1_rate .1 mod1_depth .15"]
 );
 plainMix = ["synth_fx .3 perc_fx .2 reverb .3 rev_size .7", "delay_time d8th delay_fb .4"];
 // a song for the lanes of a score: an intro, a build without bass, the drop, a break

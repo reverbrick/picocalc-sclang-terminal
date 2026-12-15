@@ -1,6 +1,6 @@
 // gravel: broken, G minor, the bass talks
 // type: tempo 126
-// mix: synth_fx .4 perc_fx .25 bass_drive .12
+// mix: synth_fx .4 perc_fx .25 bass_drive .12 bass .6
 // mix: synth_duck .2 perc_duck .1 duck_time .35
 // mix: delay_time 8th delay_fb .4 delay_mix .35
 // mix: reverb .3 rev_size .5
@@ -12,7 +12,7 @@
 // scene D: 3 6 9
 // song: A8 B16 C32 D16 B8 C32 A8
 // mix B: perc_fx .5 synth_fx .55
-// mix D: synth_fx .75 reverb .55 bass_drive .3 bass_fx .3
+// mix D: synth_fx .75 reverb .55 bass_drive .3 bass .5 bass_fx .3
 // move stab lpf: 500 2600 B
 // move perc_filt: .55 0 A
 // move kick_filt: 0 .4 B
@@ -41,13 +41,13 @@ bass: note("~ g1@2 [g1 g2] ~ g1 ~ bb1@2 f1 ~ g1@2 <f1 d2> g1 ~")
   .distort("1.5:.45").gain(slider(.65,0,1,.01)).orbit(2)
 
 // stab: rave, but polite
-stab: note("<[g3,bb3,d4,a4]!3 [f3,bb3,d4,g4]>")
+stab: note("<[bb3,d4,a4]!3 [bb3,d4,g4]>")
   .struct("~ ~ x ~ ~ x ~ ~ ~ ~ ~ x ~ ~ ~ ~")
   .s("supersaw").unison(3).detune(.2).hpf(250)
   .lpf(slider(500,250,5000,10)).lpq(3)
   .lpenv(1.5).lpdecay(.08).lpsustain(.1)
   .penv(1).pdecay(.04).decay(.15).sustain(0)
-  .gain(slider(.24,0,.6,.01)).orbit(3)
+  .gain(slider(.27,0,.6,.01)).orbit(3)
 
 // breaks: only the top of it
 breaks: s("breaks165").slice(8, "0 1 2 <3 [3 3]> 4 1 <6 2> 7")

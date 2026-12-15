@@ -36,16 +36,16 @@ bass: note("~@2 e2@2 ~@2 e2 ~ ~@2 e2 [g2 ~] ~@2 b1 ~")
   .distort("1:.5").gain(slider(.8,0,1,.01)).orbit(2)
 
 // chord: one short hit, the delay plays the rest
-chord: note("<[g3,b3,d4,fs4]!3 [g3,c4,e4,b4]>")
+chord: note("<[b3,d4,fs4]!3 [c4,e4,b4]>")
   .struct("<[~ ~ ~ x ~ ~ ~ ~ ~ ~ ~ x ~ ~ ~ ~] [~ ~ ~ x ~ ~ x ~ ~ ~ ~ ~ ~ ~ ~ ~]>")
   .s("supersaw").unison(3).detune(.1).hpf(220)
   .lpf(slider(400,200,5000,10)).lpq(5)
   .lpenv(1.8).lpdecay(.09).lpsustain(.1)
   .decay(.17).sustain(0)
-  .gain(slider(.28,0,.6,.01)).orbit(3)
+  .gain(slider(.32,0,.6,.01)).orbit(3)
 
 // answer: a higher one, now and then
-answer: note("<~ ~ ~ [b4,d5,fs5]>")
+answer: note("<~ ~ ~ [b4,fs5]>")
   .struct("~ ~ ~ ~ ~ ~ x ~ ~ x ~ ~ ~ ~ ~ ~")
   .s("sawtooth").hpf(400).lpf(slider(1400,300,6000,10))
   .lpenv(1).lpdecay(.06).decay(.1).sustain(0)
@@ -66,8 +66,8 @@ air: s("white*16").hpf(8500)
   .postgain(slider(.5,0,1.5,.01)).orbit(6)
 
 // bed: the room itself
-bed: note("<[e3,b3,fs4] [e3,c4,g4]>/4")
+bed: note("<[b3,fs4] [c4,g4]>/4")
   .s("supersaw").unison(3).detune(.16).hpf(200)
   .lpf(slider(420,200,3000,10))
-  .attack(1.2).release(1.5)
-  .gain(slider(.05,0,.2,.005)).orbit(4)
+  .attack(1.2).release(.8)
+  .gain(slider(.065,0,.2,.005)).orbit(4)
