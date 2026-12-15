@@ -280,6 +280,23 @@ More, such as muting lanes by number, is listed under
   added per group; the text on the calc doesn't change. It needs a BrickCollider with
   `bc_score` and eight inputs, and rustel with the `orbit_output` patch. Without them
   the score sounds the same, unmixed.
+- **The mixer is part of the score.** With lines like these a score sets BrickCollider's
+  `bc_score` itself:
+
+  ```
+  // mix: synth_fx .4 synth_duck .15 delay_time d8th
+  // mix D: synth_fx .7 reverb .5
+  // move synth_filt: -.45 0 D
+  // mix: mod1_dest synth_filt mod1_shape drift mod1_rate .06 mod1_depth -.12
+  ```
+
+  `mix` is set when the score starts, `mix D` is what differs while scene D plays (in a
+  song, or after its scene key), and `move` turns a knob over bars or over each scene D;
+  after that it goes back to where `mix` has it. Names and values are the ones on the
+  Brick's screen, so a filter goes from -1 (low-pass) over 0 (off) to 1 (high-pass).
+  `mod1` to `mod4` are the LFOs of the MOD page. A knob you turn yourself is yours until
+  the score starts again. A start puts everything that the score doesn't name on its
+  default; a score without such lines leaves the mixer alone.
 - **Tempo and bar are shared** with the mini tracks. `tempo 130` changes the
   playing score, and a `setcps(...)` in the score sets the tempo of the mini
   tracks each time it's played. If mini tracks are playing, a new score stays
@@ -301,6 +318,8 @@ a score is already playing, the new one takes over by itself.
 ```
 gen                          a new score in any style
 gen silk                     styles: silk, broken, half, haze
+gen dub                      made for the Brick's mixer: dub, acid, wonk, steps
+gen song dub                 a whole track: intro, build, drop, break, drop, end
 gen same                     a new one in the same style        (Shift+F2)
 gen like                     a variation: same kick, key and bass notes,
                              other chords, pulse and small sounds (Shift+F3)
@@ -319,7 +338,19 @@ gen silk 4821b               this score again: its first line has style and seed
   4. Small sounds only take steps with no kick or snare on them, and in all styles
      but silk no bass either.
   5. Everything but kick and bass is high-passed.
-- Seven sliders (filters and levels) are on BrickCollider's SCORE page, for a slow
+- `dub`, `acid`, `wonk` and `steps` leave delay and reverb to the Brick and bring
+  `// mix` lines with sends, a little ducking and a slow LFO:
+  - `dub`: a short chord into a long delay, deep bass between the kicks.
+  - `acid`: a line with its cutoff, resonance and envelope on sliders; the kick has the
+    sub.
+  - `wonk`: broken kick, an FM bass, an arpeggio against the beat and a vowel choir.
+  - `steps`: half-time, long sub, and a break cut in 8 without its lows (needs
+    Dirt-Samples).
+- `gen song` works with every style. It adds four scenes, their order (about 4 to 6
+  minutes) and moves: the main filter opens in the build while the kick loses its lows,
+  and in the break the synths come back from under a low-pass. Scene keys take over at
+  any time.
+- Around seven sliders (filters and levels) are on BrickCollider's SCORE page, for a slow
   build.
 - Note lengths are made for the tempo at that moment. The second line says which
   tempo suits the style. After a change of tempo, `gen` and the style and seed
@@ -327,6 +358,17 @@ gen silk 4821b               this score again: its first line has style and seed
 - It is picoterm's own generator (`brick/gen.scd`); the idea comes from the
   generator in rustel's Studio. `examples/silk.strudel` is a hand-made score of the
   same kind.
+
+### Showcase tracks
+
+Three tracks in `examples/`, each a song of 4 to 5 minutes that uses scenes, moves, sends,
+ducking and the LFOs. F5 plays them through; every lane has its knobs on the SCORE page.
+
+| Score | |
+|---|---|
+| `tides` | 115 BPM, F minor. Straight kick, a bass in its gaps, a vowel voice; the break swims in the delay |
+| `undertow` | 118 BPM, E minor. Dub techno: one chord, and the delay's feedback rises through the break |
+| `gravel` | 126 BPM, G minor. Broken kick, a talking bass, rave stabs and a cut-up break (needs Dirt-Samples) |
 
 ### Samples
 

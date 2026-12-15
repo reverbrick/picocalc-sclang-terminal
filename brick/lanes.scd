@@ -171,6 +171,10 @@ compile = { |lines, lanes, plan, groups|
 // "// move bed lpf: 500 3000 64 at 16" a slider goes from 500 to 3000 in 64 bars, from
 //                                      bar 16 of the song on (without "at": from its start)
 // "// move bed lpf: 500 3000 B"        the same over each scene B
+// "// move synth_filt: 0 .4 B"         the same with a knob of BrickCollider's mixer, which
+//                                      goes back to where "mix" has it afterwards
+// "// mix: synth_fx .3 synth_duck .2"  settings of the mixer (and of its LFOs, mod1_dest...)
+// "// mix B: synth_fx .6"              what is different while scene B plays
 ~rsSong = (
 	// nil: neither in the score; a String: what is wrong; else
 	// (parts: [(name:, on: [lane plays?, ...], at:, bars:)], len:, loop:, moves: [(name:, from:, to:, spans: [[bar, bars]])])
@@ -214,6 +218,45 @@ compile = { |lines, lanes, plan, groups|
 		};
 		case { bad.notNil } { bad } { song.not and: { moves.isEmpty } } { nil }
 		{ (parts: parts.asArray, len: at, loop: loop, moves: moves.asArray) }
+	},
+	// the mixer settings of a score: (base: [[name, value], ...], a: ..., b: ...), and
+	// scenes: name -> the lanes that play in it
+	parseMix: { |self, lines, n|
+		var mix = (base: List.new, scenes: Dictionary.new);
+		lines.do { |l|
+			var m, w, key = \base;
+			l = l.toLower;
+			m = l.findRegexp("^ *// *scene +([a-d]) *:(.*)$");
+			if(m.notEmpty) { w = m[2][1].split($ ).reject(_.isEmpty).collect(_.asInteger); mix[\scenes][m[1][1].asSymbol] = (1 .. n).collect { |k| w.includes(k) } };
+			m = l.findRegexp("^ *// *mix *:(.*)$");
+			if(m.notEmpty) { w = m[1][1] } {
+				m = l.findRegexp("^ *// *mix +([a-d]) *:(.*)$"); w = nil;
+				if(m.notEmpty) { key = m[1][1].asSymbol; w = m[2][1] };
+			};
+			if(w.notNil) {
+				w = w.replace(",", " ").split($ ).reject(_.isEmpty);
+				mix[key] = mix[key] ? List.new;
+				w.pairsDo { |name, v| if(v.notNil) { mix[key].add([name, v]) } };
+			};
+		};
+		mix
+	},
+	isMixer: { |self, name| name.includes($_) or: { ["kick", "bass", "synth", "perc", "reverb", "amp", "filter"].includesEqual(name) } },
+	// The settings while `scene` (or nil) plays, t bars after the start of song x (or nil):
+	// [[name, value], ...]
+	mixAt: { |self, mix, scene, x, t|
+		var all = Dictionary.new, order = List.new;
+		var put = { |p| if(all[p[0]].isNil) { order.add(p[0]) }; all[p[0]] = p[1] };
+		mix[\base].do(put); (scene !? { mix[scene] }).do(put);
+		if(x.notNil and: { t.notNil }) {
+			if(x[\loop] and: { t >= 0 }) { t = t % x[\len] };
+			x[\moves].do { |m|
+				var span = m[\spans].detect { |s| t >= s[0] and: { t < (s[0] + s[1]) } };
+				if(span.notNil and: { self[\isMixer].(self, m[\name]) }) {
+					put.([m[\name], (m[\from] + ((m[\to] - m[\from]) * (t - span[0]) / span[1])).round(0.001).asString]) };
+			};
+		};
+		order.collect { |n| [n, all[n]] }.asArray
 	},
 	// the bar after the last one, or nil if it repeats (or has no scenes)
 	endBar: { |self, x, start| if(x[\loop] or: { x[\parts].isEmpty }) { nil } { start + x[\len] } },

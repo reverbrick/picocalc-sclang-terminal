@@ -1,0 +1,83 @@
+// tides: F minor, opens over four minutes
+// type: tempo 115
+// mix: synth_fx .4 perc_fx .25 synth_duck .15
+// mix: delay_time d8th delay_fb .45 delay_mix .4
+// mix: reverb .35 rev_size .75 delay_tone .45
+// mix: mod1_dest synth_filt mod1_shape drift
+// mix: mod1_rate .06 mod1_depth -.12
+// scene A: 1 4 6 9 10
+// scene B: 1 2 4 6 8 9 10
+// scene C: 1 2 3 4 5 6 7 9 10
+// scene D: 5 6 7 8 9
+// song: A16 B16 C32 D16 C32 A8
+// mix D: synth_fx .7 reverb .5 delay_fb .6 perc_fx .5
+// move pulse lpf: 350 1500 B
+// move perc_filt: .5 0 A
+// move bass_filt: -.3 0 B
+// move kick_filt: 0 .3 8 at 24
+// move bed lpf: 400 2200 D
+samples("local:")
+setcps(115/240)
+
+// kick: F1, owns the sub
+kick: note("f1*4").s("sine")
+  .penv(30).pdecay(.035)
+  .attack(.001).decay(.18).sustain(0)
+  .distort("1:.7")
+  .gain(slider(.9,0,1,.01)).orbit(1)
+
+// bass: an octave up, in the gaps
+bass: note("[~ f2 f2 f2]*4")
+  .add(note("<0 0 -4 -2>/2"))
+  .s("sawtooth").hpf(55)
+  .lpf(slider(190,120,900,5)).lpenv(1.5)
+  .lpdecay(.07).lpsustain(.2)
+  .attack(.003).decay(.11).sustain(0)
+  .gain("[0 .8 .9 .5]*4").orbit(2)
+
+clap: s("[~ realclaps]*2").hpf(400)
+  .decay(.14).sustain(0)
+  .gain(slider(.22,0,1,.01)).orbit(5)
+
+// pulse: fades into the kick
+pulse: note("<[f3,c4] [f3,eb4] [f3,db4] [eb3,bb3]>/2")
+  .struct("x*16").s("sawtooth").hpf(250)
+  .lpf(slider(350,250,3000,10)).lpenv(1.2)
+  .lpdecay(.05).lpsustain(.2)
+  .decay(.08).sustain(0)
+  .gain("[.08 .2 .22 .12]*4").orbit(3)
+
+// vox: sings over the top, eight bars long
+vox: note(`<[~@3 c5@5] [ab4@3 g4@5] [~@3 c5@3 eb5@2]
+  [db5@3 c5@5] [~@3 ab4@5] [f4@3 ab4@5]
+  [~@3 bb4@3 ab4@2] [g4@8]>`)
+  .s("sawtooth").vowel("<o a o e>/2").hpf(350)
+  .attack(.06).release(.3).vib(4.5).vibmod(.15)
+  .gain(slider(.13,0,.5,.01)).orbit(4)
+
+bed: note("<[ab3,c4,g4] [ab3,c4,eb4] [ab3,db4,f4] [g3,bb3,f4]>/2")
+  .s("supersaw").unison(3).detune(.12).hpf(220)
+  .lpf(slider(400,250,4000,10))
+  .attack(.5).release(.9)
+  .gain(slider(.065,0,.2,.005)).orbit(4)
+
+// bells: threes against the four
+bells: note("<[c5 g5 eb5 ab5]*4 [c5 f5 eb5 bb5]*4>/2")
+  .struct("[x ~ ~ x] [~ ~ x ~] [~ x ~ ~] [x ~ ~ ~]")
+  .s("triangle").fm(1.2).fmh(3).fmdecay(.06)
+  .decay(.16).sustain(0).pan("<.35 .65>")
+  .gain(slider(.28,0,.8,.01)).orbit(3)
+
+// wash: one long wave of noise every four bars
+wash: s("<white ~ ~ ~>").hpf(900).lpf(5000)
+  .attack(1.6).release(2).clip(1)
+  .gain(slider(.05,0,.2,.005)).orbit(4)
+
+dust: s("~ click ~ [~ click:2] ~ tink ~ click:1")
+  .hpf(1500).decay(.04).sustain(0)
+  .late(.006).pan("<.4 .6 .45 .55>")
+  .gain(slider(.14,0,.8,.01)).orbit(6)
+air: s("white*16").hpf(7000)
+  .decay(.02).sustain(0)
+  .gain("[0 .03 .07 .03]*4")
+  .postgain(slider(.5,0,1.5,.01)).orbit(6)

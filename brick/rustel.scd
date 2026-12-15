@@ -48,6 +48,9 @@ var moved = Dictionary.new, grabbed = Set.new;
 // hold keys: lanes muted by command, without a new text. sentWant: the lanes that the
 // marks of the last text let play, ids: rustel's number of each lane
 var held = Set.new, sentWant, ids, holdFast, sameText, nIn, routes, route;
+// the mixer settings in the score: mix: what ~rsSong.parseMix found, name: the score's,
+// scene: the one that plays by hand, next: [bar, scene] that is to come, text: as written last
+var mix, pollMix, mixSerial = 0, mixPath = "/tmp/picoterm/mix";
 var sync, align = \off, seen = 0, phase, sentTempo, sentTempoAt = -10, lead = -0.008, busy, pollTempo, restartAt = 0;
 // rustel's notes sound this much later than its reports say, next to scsynth's (measured on
 // a recording: 18.5 ms earlier)
@@ -77,7 +80,7 @@ play = { |lines, how = \play|
 };
 playText = { |lines, how|
 	var running = File.exists(dir +/+ "pid"), new = ~rsLanes.parseLanes(lines), want = ~rsLanes.whichPlay(new), cyc = barNow.(), bar, old;
-	var x = ~rsSong.parseSong(lines, new.size), same, start, hold, full, was = rev;
+	var x = ~rsSong.parseSong(lines, new.size), same, start, hold, full, was = rev, fresh = running.not, found;
 	if(x.isString) { err.(x); x = nil };
 	if(x.notNil and: { new.any { |l| l[\last].isNil } }) { err.("song: a lane ends in ; or its brackets don't close"); x = nil };
 	same = running and: { plan.notNil } and: { cyc.notNil } and: { new.every { |l| l[\last].notNil } }
@@ -97,6 +100,7 @@ playText = { |lines, how|
 	if(x.isNil or: { song.isNil and: { how != \play } }) { song = nil } {
 		if(song.isNil) {
 			start = if(running and: { cyc.notNil }) { (cyc + (ahead * seenCps)).ceil.asInteger } { 0 };
+			fresh = true;
 			song = (start: start, name: ~rsOnCalc, base: want); moved.clear; grabbed.clear;
 			if(x[\parts].notEmpty) { bar = start };
 		};
@@ -114,6 +118,16 @@ playText = { |lines, how|
 		plan = ~rsPlan.(old, want, cyc, bar);
 	};
 	lanes = new;
+	// a start sets the whole mixer; changes while it plays only what is different
+	if(mix.isNil or: { mix[\name] != ~rsOnCalc }) { fresh = true };
+	found = ~rsSong.parseMix(lines, new.size); found[\name] = ~rsOnCalc;
+	found[\used] = found[\base].notEmpty or: { [\a, \b, \c, \d].any { |k| found[k].notNil } }
+		or: { x.notNil and: { x[\moves].any { |m| ~rsSong.isMixer(m[\name]) } } };
+	mix !? { found[\scene] = mix[\scene]; found[\text] = mix[\text]; found[\was] = mix[\used] or: { mix[\was] == true } };
+	if([\play, \scene].includes(how)) {
+		found[\next] = [if(running) { bar } { nil } ? 0, [\a, \b, \c, \d].detect { |k| found[\scenes][k] == want.asArray }] };
+	mix = found;
+	if(fresh) { mixSerial = mixSerial + 1 };
 	// each group of lanes has its own output; only a score without orbits gets them added
 	routes = if(nIn >= 8) { ~rsLanes.groupsFor(lines, lanes) };
 	sent = ~rsLanes.compileFor(lines, lanes, plan, if(routes.notNil and: { routes[\free] }) { routes[\lanes] });
@@ -162,7 +176,7 @@ sameText = { |a, b|
 	plain.(a) == plain.(b)
 };
 holdFast = { |lines, new, want|
-	var ok = File.exists(dir +/+ "pid") and: { song.isNil } and: { ids.notNil } and: { sentWant.notNil } and: { want.size == sentWant.size }
+	var ok = File.exists(dir +/+ "pid") and: { ids.notNil } and: { sentWant.notNil } and: { want.size == sentWant.size }
 		and: { want.every { |w, i| w.not or: { sentWant[i] } } }                         // none starts that wasn't playing
 		and: { want.every { |w, i| w or: { sentWant[i].not } or: { ids[i].notNil } } }
 		and: { sameText.(lines, texts) };
@@ -602,7 +616,7 @@ moveTo = { |lines, cyc|
 			moved[i + 1] = v;
 		};
 	};
-	song[\x][\moves].do { |m| if(names.any { |n| n.toLower == m[\name] }.not and: { song[\told] != m[\name] }) {
+	song[\x][\moves].do { |m| if(~rsSong.isMixer(m[\name]).not and: { names.any { |n| n.toLower == m[\name] }.not } and: { song[\told] != m[\name] }) {
 		song[\told] = m[\name]; ("WARNING: move: no slider " ++ m[\name]).postln } };
 	sent[\lines] = code.split($\n);
 };
@@ -641,7 +655,28 @@ pollSong = { |now|
 			if(busy.()) { ~rsStop.() } { ~pt[\keys].([148]) };
 		}
 		// a song that repeats: send the next passes in time
-		{ song[\until].notNil and: { song[\until] - cyc < 48 } } { play.(texts, \live) };
+		{ song[\until].notNil and: { song[\until] - cyc < 48 } and: { held.isEmpty } } { play.(texts, \live) };
+	};
+};
+
+// The settings of the score for BrickCollider's mixer, in a file that it looks at ten
+// times a second. A bit early, so that a new scene sounds new from its first beat
+pollMix = {
+	var cyc = barNow.(), part, scene, t, text;
+	if(mix.notNil and: { mix[\used] or: { mix[\was] == true } } and: { cyc.notNil } and: { File.exists(dir +/+ "pid") }) {
+		cyc = cyc + (0.15 * (seenCps ? 0.5));
+		if(mix[\next].notNil and: { cyc >= mix[\next][0] }) { mix[\scene] = mix[\next][1]; mix[\next] = nil };
+		scene = mix[\scene];
+		if(song.notNil) {
+			t = cyc - song[\start];
+			// the song's scene, also just before its first bar
+			if(song[\x][\parts].notEmpty) { part = ~rsSong.partAt(song[\x], song[\start], max(cyc, song[\start])); part !? { scene = part[1][\name].toLower.asSymbol } };
+		};
+		text = mixSerial.asString ++ "\n" ++ if(mix[\used]) { ~rsSong.mixAt(mix, scene, song !? { song[\x] }, t).collect { |p| p[0] ++ " " ++ p[1] ++ "\n" }.join } { "" } ++ "end\n";
+		if(text != mix[\text]) {
+			File.use(mixPath, "w", { |f| f.write(text) });   // "end" tells the reader it's whole
+			mix[\text] = text;
+		};
 	};
 };
 
@@ -734,7 +769,7 @@ if(hasIn) {
 	if(refire and: { ~pt[\idle].value }) { refire = false; ~pt[\keys].([149]) };   // K_F5
 	if(tick % 3 == 0) { readUi.(); sendSliders.(now); writeBack.(now); pollTempo.(now) };
 	if(tick % 10 == 0) { readLog.() };
-	if(tick % 12 == 0) { pollSong.(now) };
+	if(tick % 12 == 0) { pollSong.(now); pollMix.() };
 	if(now - flushedAt > 3) { flushedAt = now; ~rsHist[\flush].value };
 	lightUp.();
 };
@@ -744,5 +779,6 @@ if(~rsCmdPeriod.notNil) { CmdPeriod.remove(~rsCmdPeriod) };
 ~rsCmdPeriod = { ~rsStop.(true) };
 CmdPeriod.add(~rsCmdPeriod);
 dropSliders.();
+if(File.exists(mixPath)) { File.delete(mixPath) };
 "[picoterm] rustel ready: open NAME.strudel".postln;
 )
