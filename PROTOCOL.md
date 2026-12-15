@@ -38,7 +38,7 @@ shows the bytes without the 128.
 
 | Frame | Meaning |
 |---|---|
-| `RS O <text> US` | One line of output for the output pane, at most 200 characters, printable ASCII only. The calc wraps it to 40 columns and colours it: lines from `ERROR` or `FAILURE` up to a `^^` line are red, `WARNING` is yellow, `-> ` is white. |
+| `RS O <text> US` | One line of output for the output pane, at most 200 characters, printable ASCII only. The calc wraps it to 40 columns and colours it: lines from `ERROR` or `FAILURE` up to a `^^` line are errors (inverse, or red with `AMBER = 0`); `WARNING` and `-> ` lines are brighter. |
 | `RS S <name> US` | Host status, shown in the status bar as `host:<name>` (up to 7 characters fit). The usual reply to a heartbeat. |
 | `RS X US` | Clear the output pane |
 | `RS E text US` | Replace the input with one line of text, for editing (0.3) |

@@ -3,7 +3,9 @@
 ' mainboard USB-C (CH340 -> COM1 GP0/GP1); see PROTOCOL.md for framing.
 OPTION EXPLICIT
 OPTION DEFAULT INTEGER
-CONST VER$ = "0.10.0"
+CONST VER$ = "0.11.0"
+' 1 = like an amber monitor, 0 = colours
+CONST AMBER = 1
 CONST COLS = 40, FH = 12
 CONST IW = 38, ORMAX = 18
 CONST OMAX = 200, LMAX = 120, LW = 120, HMAX = 20
@@ -14,11 +16,22 @@ CONST RS = 30, US = 31
 CONST CMD_STOP$ = "CmdPeriod.run;"
 CONST CMD_HUSH$ = "hush"
 
-DIM C_BG, C_OUT, C_ERR, C_WARN, C_RES, C_ECHO, C_BAR, C_DIM, C_CUR, C_IN
-C_BG = RGB(0, 0, 0) : C_OUT = RGB(190, 190, 190) : C_ERR = RGB(255, 90, 90)
-C_WARN = RGB(255, 200, 0) : C_RES = RGB(255, 255, 255) : C_ECHO = RGB(0, 170, 0)
-C_BAR = RGB(0, 70, 120) : C_DIM = RGB(120, 120, 120) : C_CUR = RGB(0, 255, 0)
-C_IN = RGB(0, 255, 0)
+DIM C_BG, C_OUT, C_ERR, C_WARN, C_RES, C_ECHO, C_BAR, C_BART, C_SEP, C_DIM, C_CUR, C_IN, C_MUTE
+DIM C_LIT, C_LITT
+IF AMBER THEN
+  ' one phosphor in different brightness; errors and the status bar are inverse
+  C_BG = RGB(16, 8, 0) : C_OUT = RGB(200, 130, 0) : C_ERR = RGB(255, 190, 40)
+  C_WARN = RGB(255, 200, 80) : C_RES = RGB(255, 220, 130) : C_ECHO = RGB(150, 95, 0)
+  C_BAR = RGB(220, 145, 0) : C_BART = C_BG : C_SEP = RGB(48, 28, 0) : C_DIM = RGB(150, 95, 0)
+  C_CUR = RGB(255, 200, 80) : C_IN = RGB(255, 176, 0) : C_MUTE = RGB(100, 60, 0)
+  C_LIT = RGB(255, 176, 0) : C_LITT = C_BG
+ELSE
+  C_BG = RGB(0, 0, 0) : C_OUT = RGB(190, 190, 190) : C_ERR = RGB(255, 90, 90)
+  C_WARN = RGB(255, 200, 0) : C_RES = RGB(255, 255, 255) : C_ECHO = RGB(0, 170, 0)
+  C_BAR = RGB(0, 70, 120) : C_BART = C_RES : C_SEP = RGB(30, 30, 30) : C_DIM = RGB(120, 120, 120)
+  C_CUR = RGB(0, 255, 0) : C_IN = RGB(0, 255, 0) : C_MUTE = RGB(0, 110, 0)
+  C_LIT = RGB(0, 90, 170) : C_LITT = C_RES
+ENDIF
 
 ' output: ring buffer of wrapped lines, OCNT = lines ever added
 DIM O$(OMAX - 1) LENGTH COLS
@@ -48,7 +61,6 @@ DIM NUMM = 0, NS = 0, NN = 0, NDEC = 0
 CONST HMX = 40
 DIM HL(HMX - 1), HC(HMX - 1), HW(HMX - 1), HE(HMX - 1)
 DIM HN = 0, HLOK = 0
-DIM C_LIT = RGB(0, 90, 170)
 ' keys that arrived in the middle of a frame
 DIM KQ$ LENGTH 255
 ' a playing score follows number changes: LPEND = change not sent yet
@@ -359,7 +371,7 @@ SUB DrawSpan(j, c, w, lit)
   IF n <= 0 THEN EXIT SUB
   y = (ITOP + j - ITOPL) * FH
   IF lit THEN
-    TEXT (2 + a) * 8, y, MID$(L$(j), off + a + 1, n), "LT", 1, 1, C_RES, C_LIT
+    TEXT (2 + a) * 8, y, MID$(L$(j), off + a + 1, n), "LT", 1, 1, C_LITT, C_LIT
   ELSE
     TEXT (2 + a) * 8, y, MID$(L$(j), off + a + 1, n), "LT", 1, 1, C_IN, C_BG
   ENDIF
@@ -857,7 +869,7 @@ SUB ClearOut
 END SUB
 
 SUB DrawOut
-  LOCAL r, n, y
+  LOCAL r, n, y, fg, bk
   FOR r = 0 TO OROWS - 1
     n = OCNT - SCRB - OROWS + r
     IF n < 0 OR n < OCNT - OMAX THEN n = -1
@@ -866,7 +878,9 @@ SUB DrawOut
       IF n < 0 THEN
         TEXT 0, y, SPACE$(COLS), "LT", 1, 1, C_OUT, C_BG
       ELSE
-        TEXT 0, y, O$(n MOD OMAX) + SPACE$(COLS - LEN(O$(n MOD OMAX))), "LT", 1, 1, OC(n MOD OMAX), C_BG
+        fg = OC(n MOD OMAX) : bk = C_BG
+        IF AMBER AND fg = C_ERR THEN fg = C_BG : bk = C_ERR
+        TEXT 0, y, O$(n MOD OMAX) + SPACE$(COLS - LEN(O$(n MOD OMAX))), "LT", 1, 1, fg, bk
       ENDIF
       SHOWN(r) = n
     ENDIF
@@ -887,7 +901,7 @@ SUB DrawStatus
   IF SCRB > 0 THEN s$ = s$ + "  scroll -" + STR$(SCRB)
   s$ = s$ + SPACE$(COLS)
   s$ = LEFT$(LEFT$(s$, COLS - 12) + SPACE$(12), COLS - 12) + RIGHT$(SPACE$(12) + "host:" + HOST$ + " ", 12)
-  TEXT 0, 0, s$, "LT", 1, 1, RGB(255, 255, 255), C_BAR
+  TEXT 0, 0, s$, "LT", 1, 1, C_BART, C_BAR
   SDIRTY = 0
 END SUB
 
@@ -896,7 +910,7 @@ SUB DrawSep
   IF PIECE THEN s$ = "F1 line F2 para F5 all F4 hush ^S save" ELSE s$ = "F1 blk F2 run F3 stop F4 hush F5 clr"
   IF PIECE AND IsScore() THEN s$ = "F5 play F4 hush Tab num ^U mute ^O solo"
   IF NUMM THEN s$ = "NUM arrows change, Tab next, Esc done"
-  TEXT 0, SEPROW * FH, LEFT$(s$ + SPACE$(COLS), COLS), "LT", 1, 1, C_DIM, RGB(30, 30, 30)
+  TEXT 0, SEPROW * FH, LEFT$(s$ + SPACE$(COLS), COLS), "LT", 1, 1, C_DIM, C_SEP
 END SUB
 
 SUB DrawRow(j)
@@ -908,7 +922,7 @@ SUB DrawRow(j)
     p$ = "  "
     IF LEFT$(L$(j), 2) = "//" THEN col = C_DIM
     IF LEFT$(L$(j), 6) = "scene " THEN col = C_WARN
-    IF LEFT$(L$(j), 1) = "_" THEN col = RGB(0, 110, 0)
+    IF LEFT$(L$(j), 1) = "_" THEN col = C_MUTE
   ELSEIF j = 0 THEN
     p$ = "> "
   ELSE

@@ -143,8 +143,9 @@ screen, with the last output lines below it.
 | Esc | leave the piece view (asks once if unsaved) |
 | F3, F4 | stop-all, hush |
 
-Lines are coloured: scenes yellow, comments grey, muted (`_`) lines dark
-green.
+The screen is amber, like an old monochrome monitor: scenes are brighter,
+comments and muted (`_`) lines darker, and errors inverse. For colours, set
+`AMBER = 0` at the top of `calc/picoterm.bas` and upload it.
 
 Ideas from Strudel, rustel and Tidal:
 
@@ -212,7 +213,7 @@ computer with rustel.
 - The parts of the score that sound light up, as in rustel Studio. When you
   change the text the lights stop until you play it again.
 - Playing doesn't save. A score with an error leaves the last good one playing,
-  and the error shows in red below the score.
+  and the error shows in inverse below the score.
 - `samples("local:")` gives the score the banks in `/mnt/SDCARD/picoterm/samples`.
 - The calc holds 120 lines of 116 plain ASCII characters. A bigger score isn't
   opened, because saving it would cut it short.
