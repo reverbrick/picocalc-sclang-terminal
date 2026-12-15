@@ -1,0 +1,12 @@
+// any play key plays all of it
+samples("local:")
+setcps(0.5)
+
+$: s("bd*4, ~ sd ~ sd")
+$: s("hh*8").gain(0.4)
+
+$: note("<c2 eb2 g1 bb1>*4")
+  .s("sawtooth").lpf(800).gain(0.35)
+
+$: note("c4 eb4 g4 bb4")
+  .s("triangle").room(0.4).gain(0.2)

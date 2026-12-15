@@ -170,6 +170,108 @@ edit d1                      (outside the piece view) put a track's line on the 
   `adb push mypiece.txt /mnt/SDCARD/picoterm/pieces/`.
 - F4 is `hush`.
 
+### Numbers with the arrows
+
+**Tab** selects the next number (after the last one it starts again from the
+top), in pieces, in scores and on the input line:
+
+| Key (number selected) | Does |
+|---|---|
+| Left, Right | one step down or up |
+| Down, Up | a big step down or up |
+| Tab | next number |
+| a digit | type a new number over it |
+| Esc, Enter | done (on the one-line input, Enter also sends) |
+
+- Whole numbers step by 1 and 4, by 1 and 50 from 100, and by 10 and 500 from
+  1000. Decimals step by 0.01 and 0.1, or finer if written with more digits.
+- Numbers stop at 0, or at 1 after `*` and `/`. Only one written with a minus
+  goes below 0.
+- Note names (`c4`) and track names (`d1`) are skipped.
+- While a score plays, changes are sent to rustel as you make them. In a piece
+  of mini lines, F1 fires the changed line.
+
+### Strudel scores (rustel)
+
+With [rustel](https://github.com/tzfm/rustel) installed on the Brick at
+`/mnt/SDCARD/rustel/rustel`, the piece view also edits and plays
+[Strudel](https://strudel.cc) scores. Type `open NAME.strudel`: a new name makes
+a new score, and `open first.strudel` opens the example. The same file plays on a
+computer with rustel.
+
+| Key (score open) | Does |
+|---|---|
+| F5 (also F1, F2) | play the whole score; while it plays, update it |
+| Ctrl+S | save it to `/mnt/SDCARD/picoterm/pieces/NAME.strudel` |
+| Ctrl+U | mute the lane around the cursor (`$:`, `bass:`), or unmute it |
+| Ctrl+O | solo the lane, or take the solo off |
+| Ctrl+G, Ctrl+L, Ctrl+B | generate: a new score, one like this, the one before (below) |
+| F4 hush | stop, letting the tail ring out |
+| F3 stop | stop now |
+
+- The parts of the score that sound light up, as in rustel Studio. When you
+  change the text the lights stop until you play it again.
+- Playing doesn't save. A score with an error leaves the last good one playing,
+  and the error shows in red below the score.
+- `samples("local:")` gives the score the banks in `/mnt/SDCARD/picoterm/samples`.
+- The calc holds 120 lines of 116 plain ASCII characters. A bigger score isn't
+  opened, because saving it would cut it short.
+- Mute and solo are Strudel's own marks, written into the score: `_bass:` is
+  muted, and while any lane is marked `Sbass:` only such lanes play. While a
+  score plays they take effect at once.
+- **Sliders on the Brick.** Each `slider(value, min, max, step)` of the playing
+  score, such as `.lpf(slider(800, 100, 4000, 10))`, gets a cell on
+  BrickCollider's SCORE page, named after its lane and what it controls. A move
+  on the Brick also changes the number in the text on the calc, so Ctrl+S keeps
+  it. It stays out of the text if you have since changed that number yourself.
+- **Tempo and bar are shared** with the mini tracks. `tempo 130` changes the
+  playing score, and a `setcps(...)` in the score sets the tempo of the mini
+  tracks each time it's played. If mini tracks are playing, a new score stays
+  silent until their next bar. On a recording, a score and a mini track stayed
+  within 6 ms of each other for 2 minutes. If the score was started first, a
+  mini track can be up to 20 ms off for the first 10 seconds.
+- Rustel's sound goes through BrickCollider's LEVEL, limiter and recorder. With
+  an older BrickCollider, whose scsynth has no inputs, it goes straight to the
+  output.
+- BrickCollider's PATCHES list shows scores too; A opens one on the calc.
+- Building rustel for the Brick (JACK output and a light reverb) is described in
+  the sc-adat-appliance repo, `docs/audio/rustel-brick.md`.
+
+### Generated scores
+
+`gen` writes a new Strudel score and opens it on the calc. Press F5 to play it. If
+a score is already playing, the new one takes over by itself.
+
+```
+gen                          a new score in any style
+gen silk                     styles: silk, broken, half, haze
+gen same                     a new one in the same style        (Ctrl+G)
+gen like                     a variation: same kick, key and bass notes,
+                             other chords, pulse and small sounds (Ctrl+L)
+gen back                     the one before                     (Ctrl+B)
+gen silk 4821b               this score again: its first line has style and seed
+```
+
+- It isn't a file until you save it with Ctrl+S. If you have changed it, the keys
+  ask to be pressed twice.
+- The parts are placed on a grid of 16 steps so that they leave room for each
+  other, and the mix needs little or no ducking:
+  1. The kick is tuned to the key.
+  2. The bass never starts on a kick and ends before the next one. They are an
+     octave apart, so only one of them has the sub.
+  3. The pulse is softest on the kick and fades into the next one.
+  4. Small sounds only take steps with no kick or snare on them, and in all styles
+     but silk no bass either.
+  5. Everything but kick and bass is high-passed.
+- Seven sliders (filters and levels) are on BrickCollider's SCORE page, for a slow
+  build.
+- Note lengths are made for the tempo at that moment. The second line says which
+  tempo suits the style. After a change of tempo, `gen` and the style and seed
+  write the same score with fitting lengths.
+- It is picoterm's own generator (`brick/gen.scd`); the idea comes from the
+  generator in rustel's Studio. `examples/silk.strudel` is a hand-made score of the
+  same kind.
+
 ### Samples
 
 Drum tracks also play samples, Tidal/SuperDirt style: each folder in

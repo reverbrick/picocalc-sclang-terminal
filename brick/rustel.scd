@@ -1,0 +1,487 @@
+// Strudel scores on the calc, played by rustel (see rustel.sh). Loaded by
+// picoterm.scd after mini.scd.
+//
+// A score is pieces/NAME.strudel. `open NAME.strudel` shows it in the calc's
+// piece view; playing it writes the whole text to /tmp/picoterm/rustel/score.strudel,
+// which rustel reloads. A score that doesn't work leaves the last good one playing.
+// mini.scd calls ~rsOpen, ~rsSave and ~rsStop; picoterm.scd calls ~rsTake for
+// every block from the calc and ~rsPoll from its loop (every 10 ms).
+//
+// Lights: rustel reports each note up to 0.5 s ahead, with the characters of the
+// score it comes from. They go to the calc when the note sounds.
+//
+// Sliders: the score's `slider(value, min, max)`s are listed in /tmp/picoterm/sliders
+// for BrickCollider's SCORE page. It sends /picoterm/slider SERIAL INDEX VALUE; the
+// value goes to rustel, and into the text on the calc.
+//
+// Tempo and bar: picoterm's clock and rustel follow each other, so mini tracks
+// and a score play together (see sync).
+//
+// Sound: rustel plays into scsynth's inputs, and node 2801 passes it on, ahead of
+// BrickCollider's bc_master (LEVEL, limiter).
+(
+var dir = "/tmp/picoterm/rustel", pieces = "/mnt/SDCARD/picoterm/pieces";
+var script = "/mnt/SDCARD/picoterm/rustel.sh", ext = ".strudel";
+// what the calc can hold (picoterm.bas: LW - 4, LMAX, PNAME$)
+var maxCols = 116, maxLines = 120, maxName = 12;
+var logPath = dir +/+ "log", uiPath = dir +/+ "ui", maxFile = 500000, follow, readLog, readUi;
+var lastLine, field, tick = 0;
+// the score rustel was given: its SHA-256 and where its lines start
+var rev, starts, texts, offset, lastDev = 0, pending = List.new, litAt = 0, lightUp, base94;
+var baseName, run, play, show, shorten, err, failed = false;
+var ended, ctl, ctlPath = dir +/+ "ctl", hasIn, node = 2801, amp;
+var layout, wanted = Dictionary.new, askedAt = 0, waiting = false, serial = 0, slidersPath = "/tmp/picoterm/sliders";
+var takeLayout, sliderName, sendSliders, writeBack, wroteAt = 0, dropSliders, numAfter;
+var refire = false;
+var sync, align = \off, seen = 0, phase, sentTempo, sentTempoAt = -10, lead = -0.008, busy, pollTempo, restartAt = 0;
+// rustel's notes sound this much later than its reports say, next to scsynth's (measured on
+// a recording: 18.5 ms earlier)
+var lag = -0.0185;
+
+("mkdir -p " ++ dir ++ " " ++ pieces ++ "; touch " ++ logPath ++ " " ++ uiPath).systemCmd;
+
+// "my song.strudel" -> "mysong"
+baseName = { |name|
+	name = name.asString;
+	if(name.endsWith(ext)) { name = name.drop(ext.size.neg) };
+	name.select { |c| c.isAlphaNum or: { "_-".includes(c) } }
+};
+err = { |msg| ("ERROR: " ++ msg).postln; "error" };
+run = { |what| (script ++ " " ++ what).unixCmd(postOutput: false) };
+
+~rsIs = { |name| name.asString.endsWith(ext) };
+
+play = { |lines|
+	// write, then rename: rustel never sees half a score
+	File.use(dir +/+ "new", "w", { |f| lines.do { |l| f.write(l ++ "\n") } });
+	pending.clear;
+	texts = lines;
+	starts = [0] ++ lines.collect { |l| l.size + 1 }.integrate;
+	("cd " ++ dir ++ " && sha256sum new > rev && mv new score.strudel").systemCmd;
+	rev = File.readAllString(dir +/+ "rev").keep(64);
+	layout !? { layout[\sliders].do { |x| x[\cur] = x[\orig]; x[\next] = nil } };
+	if(File.exists(dir +/+ "pid").not) {
+		// a new start: rustel's bar has to be lined up with ours
+		align = \start; seen = 0; phase = nil; offset = nil;
+		sentTempo = ~ptmClock.tempo; sentTempoAt = -10;
+		// silent until then, if mini tracks are playing
+		amp.(if(busy.()) { 0 } { 1 });
+	};
+	run.("start " ++ ~ptmClock.tempo);
+};
+
+~rsStop = { |now = false|
+	refire = false;
+	pending.clear; align = \off; dropSliders.();
+	if(File.exists(dir +/+ "pid")) { run.(if(now) { "kill" } { "stop" }) }
+};
+
+// this may be the end of an earlier run, after a quick hush and play
+ended = {
+	if((script ++ " status").unixCmdGetStdOut.contains("running").not) {
+		File.delete(dir +/+ "pid"); align = \off; dropSliders.();
+	};
+};
+
+~rsOpen = { |name|
+	var base = baseName.(name), path = pieces +/+ base ++ ext, text, lines;
+	case
+	{ base.isEmpty } { err.("open NAME.strudel") }
+	{ base.size > maxName } { err.("at most " ++ maxName ++ " letters before .strudel") }
+	{
+		if(File.exists(path).not) {
+			File.use(path, "w", { |f|
+				f.write("// " ++ base ++ "\nsamples(\"local:\")\nsetcps("
+					++ ((~ptmClock !? { ~ptmClock.tempo }) ? 0.5).round(0.001) ++ ")\n\n$: s(\"bd*4\")\n")
+			})
+		};
+		text = File.readAllString(path).replace("\t", "  ");
+		lines = text.split($\n).collect { |l| l.reject { |c| c == $\r } };
+		while { lines.notEmpty and: { lines.last.isEmpty } } { lines = lines.drop(-1) };
+		// the calc would cut these, and saving would then damage the file
+		case
+		{ lines.size > maxLines } { err.(base ++ ext ++ " has over " ++ maxLines ++ " lines") }
+		{ lines.any { |l| l.size > maxCols } } {
+			err.("line " ++ (lines.detectIndex { |l| l.size > maxCols } + 1) ++ " has over " ++ maxCols ++ " characters") }
+		{ lines.any { |l| l.any { |c| c.ascii < 32 or: { c.ascii > 126 } } } } {
+			err.("line " ++ (lines.detectIndex { |l| l.any { |c| c.ascii < 32 or: { c.ascii > 126 } } } + 1) ++ " isn't plain ASCII") }
+		{ ~pt.isNil or: { ~pt[\isUp].value.not } } { err.("the calc isn't connected") }
+		{
+			~pt[\piece].(base ++ ext, lines);
+			~rsOnCalc = base ++ ext; ~ptmOnCalc = nil;
+			File.use("/tmp/picoterm/piece", "w", { |f| f.write(base ++ ext) });   // BrickCollider's PATCHES list marks it
+			"open " ++ base ++ ext ++ ": " ++ lines.size ++ " lines"
+		}
+	}
+};
+
+// show a score that isn't a file yet (gen.scd). If one is playing, the new one
+// takes over: press F5 on the calc once it has all the lines
+~rsShow = { |name, lines|
+	if(~pt.isNil or: { ~pt[\isUp].value.not }) { err.("the calc isn't connected") } {
+		pending.clear;
+		~pt[\piece].(name ++ ext, lines);
+		~rsOnCalc = name ++ ext; ~ptmOnCalc = nil;
+		File.use("/tmp/picoterm/piece", "w", { |f| f.write(name ++ ext) });
+		refire = File.exists(dir +/+ "pid");
+		name ++ if(refire) { "" } { ": F5 plays it" }
+	}
+};
+
+// body: "NAME.strudel\nline\nline..."
+~rsSave = { |body|
+	var lines = body.split($\n), base = baseName.(lines[0]);
+	if(base.isEmpty) { "ERROR: save: no score name".postln } {
+		File.use(pieces +/+ base ++ ext, "w", { |f| lines.drop(1).do { |l| f.write(l ++ "\n") } });
+		("-> saved " ++ base ++ ext ++ ": " ++ (lines.size - 1) ++ " lines").postln;
+	}
+};
+
+// A block from the calc: true if it was for rustel. calc 0.5 plays a score as
+// "piece NAME.strudel\n<text>"; older ones send "piece\n<text>".
+~rsTake = { |code|
+	var lines = code.split($\n), head = lines[0].split($ ).reject(_.isEmpty);
+	case
+	{ lines.size > 1 and: { head[0] == "piece" } and: {
+		if(head.size == 1) { ~rsOnCalc.notNil } { ~rsIs.(head[1]) } } } {
+		{ play.(lines.drop(1)) }.defer; true }
+	{ ~rsOnCalc.notNil and: { code.beginsWith("$") } } { "WARNING: F5 plays the whole score".postln; true }
+	{ false }
+};
+
+// the long list of what the parser expected doesn't fit on the calc
+shorten = { |msg|
+	var a, b;
+	msg = msg.replace("javascript: ", "").replace("TypeError: Error converting from js 'string' into type 'Pattern': ", "");
+	// "... (NAME is not loaded - ...": the name is what matters
+	b = msg.find(" is not loaded");
+	if(b.notNil) { msg = msg.keep(b).split($().last.split($ ).last ++ " is not loaded" };
+	a = msg.find("Expected "); b = msg.find(" but ");
+	if(a.notNil and: { b.notNil } and: { b > a }) { msg = msg.keep(a) ++ "unexpected" ++ msg.drop(b + 4) };
+	msg
+};
+
+// the text of "key":"..." in a JSON line, or nil
+field = { |line, key|
+	var i = line.find("\"" ++ key ++ "\":\""), out = "", c, done = false;
+	if(i.isNil) { nil } {
+		i = i + key.size + 4;
+		while { done.not and: { i < line.size } } {
+			c = line[i];
+			case
+			{ c == $" } { done = true }
+			{ c == $\\ } { i = i + 1; out = out ++ if(line[i] == $n) { $  } { line[i] } }
+			{ out = out ++ c };
+			i = i + 1;
+		};
+		out
+	}
+};
+
+// one line of rustel's output, in the calc's terms ("-> ", ERROR, WARNING)
+show = { |line|
+	var kind, status, text, msg, i;
+	line = line.select { |c| c.ascii >= 32 and: { c.ascii <= 126 } };
+	if(line.beginsWith("{\"")) {
+		kind = line.copyRange(2, (line.find("\":") ? 3) - 1);
+		line = line.keep(3000);   // status records are long; what we read comes first
+		status = field.(line, "status");
+		text = field.(line, "message");
+		msg = case
+		{ ["live_load", "session_recording", "audio", "local_samples", "sample_warmup", "device_settle", "score_active"].includesEqual(kind) } { nil }
+		{ kind == "live" } {
+			if(status == "started") { failed = false; "-> playing" } { if(status == "stopped") { ended.(); "-> rustel stopped" } } }
+		{ kind == "reload" } {
+			case
+			{ status == "rejected" } { "ERROR: " ++ shorten.(text ? "") }
+			// <ipc>: rustel went back to the last good score by itself
+			{ status == "installed" and: { field.(line, "path") != "<ipc>" } } { failed = false; "-> updated" } }
+		{ kind == "live_error" } { if(lastLine == "-> playing") { failed = true }; "ERROR: " ++ shorten.(text ? "") }
+		// nothing plays after a broken first score, and rustel keeps noticing
+		{ kind == "live_recovered" } { if(failed.not) { "WARNING: " ++ (text ? "") } }
+		{ kind == "log" } { text }
+		{ text.notNil and: { text.contains("tail ring out") } } { nil }   // after hush
+		{ text.notNil } { "WARNING: " ++ text };
+	} {
+		msg = case
+		{ line.stripWhiteSpace.isEmpty or: { line.contains("no version information") } or: { line.beginsWith("Jack") } } { nil }
+		{ line.beginsWith("Playback stopped") } { nil }
+		{ line.beginsWith("Error: ") } { "ERROR: " ++ shorten.(line.drop(7)) }
+		{ line };
+	};
+	// rustel may repeat an error on every retry
+	if(msg.notNil and: { msg != lastLine or: { msg.beginsWith("-> ") } }) { msg.keep(200).postln; lastLine = msg };
+};
+
+// calls what with each new line of a growing file; empties the file when it's big
+follow = { |path, what|
+	var pos = File.fileSize(path), rest = "";
+	{
+		var size = File.fileSize(path), f, str, i, from = 0;
+		if(size < pos) { pos = 0; rest = "" };
+		if(size > pos) {
+			f = File(path, "r"); f.seek(pos, 0);
+			str = String.newClear(size - pos); f.read(str); f.close;
+			pos = size; rest = rest ++ str;
+			while { (i = rest.find("\n", offset: from)).notNil } {
+				if(i > from) { what.(rest.copyRange(from, i - 1)) };
+				from = i + 1;
+			};
+			rest = rest.copyToEnd(from);
+		} {
+			if(size > maxFile and: { rest.isEmpty }) { (": > " ++ path).systemCmd; pos = 0 };
+		};
+	}
+};
+readLog = follow.(logPath, show);
+
+readUi = follow.(uiPath, { |line|
+	var e, dev, now = Main.elapsedTime;
+	if(line.beginsWith("{\"ui_layout\"")) { takeLayout.(line) };
+	if(rev.notNil and: { line.contains("{\"ui_events\"") } and: { line.contains(rev) }) {
+		e = line.parseJSON["ui_events"];
+		dev = e["device_time"].asFloat;
+		// device time to our time: the fastest delivery is the closest guess
+		if(offset.isNil or: { dev < lastDev }) { offset = now - dev } { offset = min(offset + 0.0002, now - dev) };
+		lastDev = dev;
+		sync.(e["cps"].asFloat, e["cycle"].asFloat + ((now - dev - offset) * e["cps"].asFloat), now);
+		e["events"].do { |x|
+			pending.add([x["target_time"].asFloat + offset, x["duration_seconds"].asFloat, x["context"].collect { |c| c.collect(_.asInteger) }]);
+		};
+		while { pending.size > 400 } { pending.removeAt(0) };
+	};
+});
+
+base94 = { |n| [n div: 94, n % 94] };
+lightUp = {
+	var now = Main.elapsedTime, due, spans = Dictionary.new, bytes = List.new;
+	// at most 14 times a second, so the calc has time for its keys
+	if(pending.notEmpty and: { now - litAt > 0.07 }) {
+		due = pending.select { |p| p[0] <= (now + 0.03) };
+		if(due.notEmpty) {
+			pending = pending.reject { |p| p[0] <= (now + 0.03) };
+			due.do { |p|
+				if(now - p[0] < 0.2) {
+					// shorter than the note, so a repeated one blinks
+					p[2].do { |c| spans[c] = max(spans[c] ? 0, (p[1] * 0.6).clip(0.08, 1.8)) };
+				};
+			};
+			spans.keysValuesDo { |c, dur|
+				var line = (starts.indexOfGreaterThan(c[0]) !? (_ - 1)), col, len;
+				if(line.notNil and: { line < texts.size } and: { bytes.size < 240 }) {
+					col = c[0] - starts[line];
+					len = min(c[1] - c[0], texts[line].size - col).clip(0, 93);
+					// a slider before it on this line may have changed length
+					layout !? { layout[\sliders].do { |x|
+						if(x[\from] < c[0] and: { x[\from] >= starts[line] }) { col = col + x[\cur].size - x[\orig].size } } };
+					if(len > 0) { bytes.addAll(base94.(line) ++ base94.(col) ++ [len, (dur * 50).asInteger.clip(1, 93)]) };
+				};
+			};
+			if(bytes.notEmpty) { ~pt[\light].(bytes.collect(_ + 160).asArray); litAt = now };
+		};
+	};
+};
+
+// ---------------------------------------------------------------- commands to rustel
+// opened for reading too: a fifo nobody reads would block sclang
+ctl = { |what|
+	var f;
+	if(File.exists(ctlPath)) {
+		f = File(ctlPath, "r+");
+		if(f.isOpen) { f.write("{\"ui_control\":{\"version\":1," ++ what ++ "}}\n"); f.close };
+	}
+};
+
+// ---------------------------------------------------------------- sliders
+// the number after "key": in a JSON line
+numAfter = { |line, key|
+	var i = line.find("\"" ++ key ++ "\":") + key.size + 3;
+	line.copyRange(i, i + 20).asInteger
+};
+
+// a name of up to 12 letters for the slider at `from`: what it controls ("bass lpf")
+sliderName = { |code, from|
+	var i = from - 1, depth = 0, what, before, lane, after, sound, m;
+	// back over "slider(" to the call it is in, or the variable it sets
+	i = (code.keep(from).findBackwards("slider") ? from) - 1;
+	while { i >= 0 and: { depth >= 0 } } {
+		case { code[i] == $) } { depth = depth + 1 } { code[i] == $( } { depth = depth - 1 }
+		{ depth == 0 and: { code[i] == Char.nl or: { code[i] == $= } } } { depth = -1 };
+		i = i - 1;
+	};
+	before = code.keep(i + 1);
+	m = before.findRegexp("([A-Za-z_][A-Za-z0-9_]*) *$");
+	what = if(m.isEmpty) { "slider" } { m.last[1] };
+	// the lane: its label, or for `$:` its first sound
+	m = code.keep(from).findRegexp("(^|\n) *([A-Za-z_$][A-Za-z0-9_$]*) *:");
+	if(m.notEmpty) {
+		lane = m[m.size - 1][1];
+		after = code.drop(m[m.size - 3][0] + 1);
+		lane = lane.reject { |c| c == $_ };
+		if(lane.size > 1 and: { lane[0] == $S }) { lane = lane.drop(1) };
+		if(lane == "$") {
+			sound = after.keep((after.drop(1).findRegexp("\n *[A-Za-z_$][A-Za-z0-9_$]* *:").first ? [after.size])[0] + 1)
+				.findRegexp("[^a-z](s|sound)\\([\"'`][^A-Za-z]*([A-Za-z0-9_]+)");
+			lane = if(sound.isEmpty) { "" } { sound[2][1] };
+		};
+	};
+	what = what.keep(12);
+	lane = (lane ? "").keep(max(0, 11 - what.size));
+	if(lane.size > 1) { lane ++ " " ++ what } { what }
+};
+
+dropSliders = {
+	layout = nil; wanted.clear; waiting = false;
+	if(File.exists(slidersPath)) { File.delete(slidersPath) };
+};
+
+// rustel lists the sliders again after every change; that also tells us it took ours
+takeLayout = { |line|
+	var a = line.find("\"sliders\":"), b = line.find(",\"mini_locations\""), r = field.(line.keep(300), "source_revision"), list, code, names;
+	if(a.notNil and: { b.notNil }) {
+		list = ("{" ++ line.copyRange(a, b - 1) ++ "}").parseJSON["sliders"] ? [];
+		if(layout.notNil and: { layout[\rev] == r }) {
+			layout[\gen] = numAfter.(line, "generation");
+			list.do { |x, i|
+				var v = x["value"].asFloat;
+				layout[\sliders][i] !? { |y|
+					wanted[i] !? { |t| if(absdif(t.asFloat, v) < (y[\step] * 0.01)) { wanted.removeAt(i) } } };
+			};
+			waiting = false;
+		} {
+			if(r == rev) {
+				code = texts.join("\n"); names = List.new; serial = serial + 1;
+				wanted.clear; waiting = false;
+				layout = (gen: numAfter.(line, "generation"), rev: r, sliders: list.collect { |x|
+					var from = x["from"].asInteger, orig = code.copyRange(from, x["to"].asInteger - 1), name, n = 1;
+					name = sliderName.(code, from);
+					while { names.includesEqual(name) } { n = n + 1; name = name.keep(10).stripWhiteSpace; if(name.contains(" ") and: { name.last.isDecDigit }) { name = name.drop(-1).stripWhiteSpace }; name = name ++ " " ++ n };
+					names.add(name);
+					(id: x["id"], from: from, orig: orig, cur: orig, name: name, step: x["step"].asFloat,
+						row: [x["value"], x["min"], x["max"], x["step"]].join(" "),
+						// which `slider(` of the text it is, for the calc
+						nth: code.keep(from).findAll("slider(").size)
+				});
+				// "end": a reader can tell a half-written file
+				File.use(slidersPath, "w", { |f|
+					f.write(serial.asString ++ "\n");
+					layout[\sliders].do { |x| f.write(x[\row] ++ " " ++ x[\name] ++ "\n") };
+					f.write("end\n") });
+			};
+		};
+	};
+};
+
+// rustel takes a slider only for the generation it reported last, and each change
+// makes a new one: send, wait for the new layout, then send what came in meanwhile
+sendSliders = { |now|
+	if(wanted.notEmpty and: { layout.notNil } and: { waiting.not or: { now - askedAt > 0.4 } }) {
+		wanted.keysValuesDo { |i, v|
+			ctl.("\"kind\":\"slider\",\"generation\":" ++ layout[\gen] ++ ",\"source_revision\":\"" ++ layout[\rev]
+				++ "\",\"id\":\"" ++ layout[\sliders][i][\id] ++ "\",\"value\":" ++ v) };
+		waiting = true; askedAt = now;
+	};
+};
+
+// the new value also goes into the text on the calc, one change at a time
+writeBack = { |now|
+	var x;
+	if(layout.notNil and: { now - wroteAt > 0.1 } and: { ~pt[\idle].value }) {
+		x = layout[\sliders].detect { |y| y[\next].notNil };
+		if(x.notNil) {
+			~pt[\slider].(x[\nth], x[\cur], x[\next]);
+			x[\cur] = x[\next]; x[\next] = nil; wroteAt = now;
+		};
+	};
+};
+
+OSCdef(\rsSlider, { |msg|
+	var i = msg[2].asInteger, v = msg[3].asString, x;
+	if(layout.notNil and: { msg[1] == serial } and: { v.notEmpty } and: { v.every { |c| c.isDecDigit or: { "-.".includes(c) } } }) {
+		x = layout[\sliders][i];
+		if(x.notNil) { wanted[i] = v; x[\next] = if(v == x[\cur]) { nil } { v } };
+	};
+}, '/picoterm/slider').permanent_(true);
+
+// ---------------------------------------------------------------- tempo and bar
+busy = { ~ptmSong.notNil or: { (~ptmTracks ? ()).keys.any { |n| Pdef(("pt_" ++ n).asSymbol).isPlaying } } };
+
+// `tempo 130` on the calc changes the score's tempo too
+pollTempo = { |now|
+	if(align != \off and: { ~ptmClock.tempo != sentTempo }) {
+		sentTempo = ~ptmClock.tempo; sentTempoAt = now; phase = nil;
+		ctl.("\"kind\":\"tempo\",\"cps\":" ++ sentTempo);
+	};
+};
+
+// Called with each report from rustel: its tempo and the cycle that sounds now.
+// A tempo set by the score (setcps) becomes picoterm's. Then the bar: if no mini
+// tracks play, our clock jumps to rustel's; else rustel restarts on our next bar.
+// What's left, and drift, is taken away a few milliseconds at a time.
+sync = { |cps, cycle, now|
+	var off, wait;
+	if(align != \off) {
+		seen = seen + 1;
+		if(absdif(cps, ~ptmClock.tempo) > 0.0002 and: { now - sentTempoAt > 1.5 }) {
+			~ptmClock.tempo = cps; sentTempo = cps; phase = nil;
+			("-> tempo " ++ (cps * 240).round(0.1)).postln;
+		};
+		if(absdif(cps, ~ptmClock.tempo) < 0.0002 and: { cycle > 0 } and: { now > restartAt }) {
+			// mini events sound s.latency after their beat
+			off = (cycle - (lag * cps) - ~ptmClock.secs2beats(now - s.latency)).wrap(-0.5, 0.5);
+			phase = if(phase.isNil or: { absdif(phase, off) > 0.1 }) { off } { phase + (0.2 * (off - phase)) };
+			case
+			{ busy.().not } {
+				if(phase.abs > 0.002) { ~ptmClock.beats = ~ptmClock.secs2beats(thisThread.seconds) + phase; phase = 0 };
+				if(align == \start) { amp.(1); align = \on };
+			}
+			{ align == \start } {
+				if(seen > 3) {
+					// cycle 0 starts `lead` after the command
+					wait = (~ptmClock.secs2beats(now - s.latency) + (lead * cps)).neg.mod(1) / cps;
+					if(wait < 0.05) { wait = wait + cps.reciprocal };
+					align = \restarting; restartAt = now + wait + lead + 0.4; phase = nil; pending.clear;
+					SystemClock.sched(wait, { if(align == \restarting) { ctl.("\"kind\":\"transport\",\"action\":\"restart\""); amp.(1) }; nil });
+				}
+			}
+			{ align == \restarting } {
+				// remember how far off it was for the next time
+				lead = (lead - (phase / cps)).clip(-0.1, 0.5); align = \on;
+			}
+			{ phase.abs > 0.001 } {
+				off = phase.clip2(0.005 * cps); ~ptmClock.beats = ~ptmClock.secs2beats(thisThread.seconds) + off; phase = phase - off;
+			};
+			~rsPhase = phase;   // in cycles, for tests
+		};
+	};
+};
+
+// ---------------------------------------------------------------- sound
+hasIn = (script ++ " inputs").unixCmdGetStdOut.contains("yes");
+amp = { |x| if(hasIn) { s.sendMsg("/n_set", node, \amp, x) } };
+if(hasIn) {
+	SynthDef(\ptm_rustel, { |amp = 1| Out.ar(0, In.ar(NumOutputBuses.ir, 2) * Lag.kr(amp, 0.005)) }).send(s);
+	fork {
+		s.sync;
+		// at the head of the root group: stop-all leaves it alone. One from an earlier run may be there
+		s.sendBundle(nil, ["/error", -1], ["/n_free", node], ["/error", -2]);
+		s.sendMsg("/s_new", \ptm_rustel, node, 0, 0);
+	};
+};
+
+~rsPoll = {
+	var now = Main.elapsedTime;
+	tick = tick + 1;
+	if(refire and: { ~pt[\idle].value }) { refire = false; ~pt[\keys].([149]) };   // K_F5
+	if(tick % 3 == 0) { readUi.(); sendSliders.(now); writeBack.(now); pollTempo.(now) };
+	if(tick % 10 == 0) { readLog.() };
+	lightUp.();
+};
+
+// stop-all (F3) is for rustel too
+if(~rsCmdPeriod.notNil) { CmdPeriod.remove(~rsCmdPeriod) };
+~rsCmdPeriod = { ~rsStop.(true) };
+CmdPeriod.add(~rsCmdPeriod);
+dropSliders.();
+"[picoterm] rustel ready: open NAME.strudel".postln;
+)

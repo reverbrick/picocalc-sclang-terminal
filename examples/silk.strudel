@@ -1,0 +1,45 @@
+// silk: one slow build, on the knobs
+// type: tempo 115
+samples("local:")
+
+// kick: F1, owns everything below 60 Hz
+$: note("f1*4").s("sine")
+  .penv(30).pdecay(.035)
+  .attack(.001).decay(.17).sustain(0)
+  .distort("1:.7")
+  .gain(slider(.9,0,1,.01)).orbit(1)
+
+// bass: F2, an octave up, never on the kick
+$: note("[~ f2 f2 f2]*4")
+  .s("sawtooth").hpf(60)
+  .lpf(slider(180,120,900,5)).lpenv(1.5)
+  .lpdecay(.07).lpsustain(.2)
+  .attack(.003).decay(.11).sustain(0)
+  .gain("[0 .8 .9 .5]*4").orbit(2)
+
+// pulse: loudest mid-beat, fades into the kick
+$: note("<[f3,c4] [f3,c4] [f3,eb4] [f3,c4]>")
+  .struct("x*16").s("sawtooth").hpf(250)
+  .lpf(slider(450,250,3000,10)).lpenv(1.2)
+  .lpdecay(.05).lpsustain(.2)
+  .decay(.08).sustain(0)
+  .gain("[.08 .2 .22 .12]*4")
+  .delay(.15).orbit(3)
+
+// bed: long and dark, opens over minutes
+$: note("<[f3,c4,g4] [f3,c4,ab4]>/2")
+  .s("supersaw").unison(3).detune(.12)
+  .spread(.3).hpf(220)
+  .lpf(slider(500,250,4000,10))
+  .attack(.6).release(1)
+  .gain(slider(.06,0,.2,.005)).room(.4).orbit(4)
+
+// dust: tiny, near the middle
+$: s("~ click ~ [~ click:2] ~ tink ~ click:1")
+  .hpf(1500).decay(.04).sustain(0)
+  .late(.006).pan("<.4 .6 .45 .55>")
+  .gain(slider(.12,0,.8,.01)).orbit(5)
+$: s("white*16").hpf(7000)
+  .decay(.02).sustain(0)
+  .gain("[0 .03 .06 .03]*4")
+  .postgain(slider(.4,0,1.5,.01)).orbit(5)
