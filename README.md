@@ -377,6 +377,20 @@ flash drive, and optionally `OPTION AUTORUN ON` to start it at power-on.
 | Esc | Clear the input |
 | Ctrl+C | Quit picoterm and go back to the MMBasic prompt |
 
+These combinations need the patched keyboard firmware (1.F); the official one
+doesn't send them:
+
+| Key | In the piece view |
+|---|---|
+| Ctrl+Enter | play all, like F5 (on the input line: send) |
+| Alt+1 to 9 | mute lane 1 to 9 of the score, or unmute it |
+| Alt+Shift+1 to 9 | solo the lane, or take the solo off |
+| Ctrl+1 to 9, held | mute the lane until the key is let go (a muted lane plays) |
+| Ctrl+Up, Ctrl+Down | to the lane above or below |
+| Ctrl+Left, Ctrl+Right | word by word |
+| Shift+Left, Shift+Right | start and end of the line |
+| Ctrl+arrows on a number | ten steps at once |
+
 With the PicoCalc's official keyboard firmware (checked in the 1.7 source), hold
 Ctrl for a third of a second before the other key. That firmware reports a key as
 held only after 0.3 s, and MMBasic counts Ctrl from then, so a quick Ctrl+S types
