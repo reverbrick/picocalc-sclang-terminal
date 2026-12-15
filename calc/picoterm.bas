@@ -3,7 +3,7 @@
 ' mainboard USB-C (CH340 -> COM1 GP0/GP1); see PROTOCOL.md for framing.
 OPTION EXPLICIT
 OPTION DEFAULT INTEGER
-CONST VER$ = "0.12.0"
+CONST VER$ = "0.12.1"
 ' 1 = like an amber monitor, 0 = colours
 CONST AMBER = 1
 CONST COLS = 40, FH = 12
@@ -12,6 +12,8 @@ CONST OMAX = 200, LMAX = 120, LW = 120, HMAX = 20
 CONST K_UP = 128, K_DN = 129, K_LT = 130, K_RT = 131
 CONST K_HOME = 134, K_END = 135, K_PGUP = 136, K_PGDN = 137
 CONST K_F1 = 145, K_F2 = 146, K_F3 = 147, K_F4 = 148, K_F5 = 149
+' Shift+F1 to F5. MMBasic only sees Ctrl 0.3 s after it's pressed, Shift at once
+CONST K_F6 = 150, K_F7 = 151, K_F8 = 152, K_F9 = 153, K_F10 = 154
 CONST RS = 30, US = 31
 CONST CMD_STOP$ = "CmdPeriod.run;"
 CONST CMD_HUSH$ = "hush"
@@ -420,7 +422,7 @@ FUNCTION NumKey(c)
       ' typing a digit replaces the number
       L$(CL) = LEFT$(L$(CL), NS) + MID$(L$(CL), NS + NN + 1)
       CC = NS : NumOff : NumKey = 0
-    CASE K_F1 TO K_F5, 15, 19, 21
+    CASE K_F1 TO K_F6, K_F10, 15, 19, 21
       NumKey = 0
     CASE ELSE
       NumOff : NumKey = 0
@@ -563,21 +565,21 @@ FUNCTION PieceKey(c)
       FirePara
     CASE K_F5
       FireAll
-    CASE 19
+    CASE 19, K_F6
       SavePiece
-    CASE 21
+    CASE 21, K_F10
       MarkLane "_"
     CASE 15
       MarkLane "S"
-    CASE 7
+    CASE 7, K_F7
       AskGen c, "gen same"
-    CASE 12
+    CASE 12, K_F8
       AskGen c, "gen like"
-    CASE 2
+    CASE 2, K_F9
       AskGen c, "gen back"
     CASE 27
       IF PMOD AND PESC = 0 THEN
-        AddOut "unsaved: Ctrl+S saves, Esc again leaves", C_WARN : PESC = 1
+        AddOut "unsaved: Shift+F1 saves, Esc leaves", C_WARN : PESC = 1
       ELSE
         LeavePiece
       ENDIF
@@ -603,7 +605,7 @@ END FUNCTION
 SUB AskGen(c, g$)
   IF IsScore() = 0 THEN EXIT SUB
   IF PMOD AND PGEN <> c THEN
-    AddOut "unsaved: Ctrl+S saves, same key replaces", C_WARN : PGEN = c
+    AddOut "unsaved: Shift+F1 saves, same key goes on", C_WARN : PGEN = c
   ELSE
     PGEN = 0 : SendCode g$
   ENDIF
@@ -923,8 +925,8 @@ END SUB
 
 SUB DrawSep
   LOCAL s$
-  IF PIECE THEN s$ = "F1 line F2 para F5 all F4 hush ^S save" ELSE s$ = "F1 blk F2 run F3 stop F4 hush F5 clr"
-  IF PIECE AND IsScore() THEN s$ = "F5 play F4 hush Tab num ^U mute ^O solo"
+  IF PIECE THEN s$ = "F1 line F2 para F5 all F4 hush sF1 save" ELSE s$ = "F1 blk F2 run F3 stop F4 hush F5 clr"
+  IF PIECE AND IsScore() THEN s$ = "F5play F4hush SHIFT+F1save 2new 3like"
   IF NUMM THEN s$ = "NUM arrows change, Tab next, Esc done"
   TEXT 0, SEPROW * FH, LEFT$(s$ + SPACE$(COLS), COLS), "LT", 1, 1, C_DIM, C_SEP
 END SUB

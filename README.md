@@ -139,7 +139,7 @@ screen, with the last output lines below it.
 | F2 | fire its paragraph (a `scene` paragraph replaces what plays) |
 | F5 | fire the whole piece: every line plays, tracks not in it stop |
 | Enter, arrows, PgUp/PgDn | edit and move, as a text editor |
-| Ctrl+S | save the piece to the Brick (`*` in the status bar = unsaved) |
+| Shift+F1 or Ctrl+S | save the piece to the Brick (`*` in the status bar = unsaved) |
 | Esc | leave the piece view (asks once if unsaved) |
 | F3, F4 | stop-all, hush |
 
@@ -203,10 +203,10 @@ computer with rustel.
 | Key (score open) | Does |
 |---|---|
 | F5 (also F1, F2) | play the whole score; while it plays, update it |
-| Ctrl+S | save it to `/mnt/SDCARD/picoterm/pieces/NAME.strudel` |
-| Ctrl+U | mute the lane around the cursor (`$:`, `bass:`), or unmute it |
+| Shift+F1 or Ctrl+S | save it to `/mnt/SDCARD/picoterm/pieces/NAME.strudel` |
+| Shift+F5 or Ctrl+U | mute the lane around the cursor (`$:`, `bass:`), or unmute it |
 | Ctrl+O | solo the lane, or take the solo off |
-| Ctrl+G, Ctrl+L, Ctrl+B | generate: a new score, one like this, the one before (below) |
+| Shift+F2, F3, F4 or Ctrl+G, Ctrl+L, Ctrl+B | generate: a new score, one like this, the one before (below) |
 | F4 hush | stop, letting the tail ring out |
 | F3 stop | stop now |
 
@@ -247,10 +247,10 @@ a score is already playing, the new one takes over by itself.
 ```
 gen                          a new score in any style
 gen silk                     styles: silk, broken, half, haze
-gen same                     a new one in the same style        (Ctrl+G)
+gen same                     a new one in the same style        (Shift+F2)
 gen like                     a variation: same kick, key and bass notes,
-                             other chords, pulse and small sounds (Ctrl+L)
-gen back                     the one before                     (Ctrl+B)
+                             other chords, pulse and small sounds (Shift+F3)
+gen back                     the one before                     (Shift+F4)
 gen silk 4821b               this score again: its first line has style and seed
 ```
 
@@ -376,6 +376,10 @@ flash drive, and optionally `OPTION AUTORUN ON` to start it at power-on.
 | PgUp / PgDn | Scroll back through the output (last 200 lines) |
 | Esc | Clear the input |
 | Ctrl+C | Quit picoterm and go back to the MMBasic prompt |
+
+Hold Ctrl for a third of a second before the other key. The keyboard's firmware
+reports a key as held after 0.3 s, and MMBasic counts Ctrl only from then; before
+that, Ctrl+S types an `s`. The Shift+F keys have no such delay.
 
 Ctrl+Enter can't be the send key: the PicoCalc keyboard sends it as a plain
 Enter (13).
