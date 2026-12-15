@@ -5,13 +5,16 @@
 // a condition: .filterWhen(t=>t<12) stops it there, t>=12 starts it there. rustel gets
 // that text; the calc keeps the plain one with Strudel's marks (_ and S).
 //
+// Groups: rustel has four stereo outputs, one each for synths, kick, bass and percussion,
+// so that BrickCollider's bc_score can mix them. An orbit goes to the output of its group.
+//
 // Songs: the same, with all the bars where the scenes of a song change.
 //
 // Versions: a copy of each score that was played, in history/NAME/, for Ctrl+P and
 // Ctrl+N on the calc.
 (
 var histDir = "/mnt/SDCARD/picoterm/history", keep = 50, maxNames = 100;
-var label, lastLine, parse, audible, compile;
+var label, lastLine, parse, audible, compile, groupOf, groupsOf, noOrbits, groupOrbit = [3, 1, 2, 6];   // the orbits that gen.scd uses too
 var hist, load, write, same;
 
 // [indentation, label] if the line starts a lane, else nil
@@ -73,15 +76,52 @@ audible = { |lanes|
 	lanes.collect { |x| if(solo) { x[\mark] == "S" } { x[\mark] != "_" } }.asArray
 };
 
+// The group a name belongs to: 0 synth, 1 kick, 2 bass, 3 perc (the order of rustel's
+// outputs: what isn't assigned comes out of the first pair)
+groupOf = { |name|
+	var n = name.toLower.select(_.isAlpha);
+	case
+	{ n.contains("kick") or: { ["bd", "k", "bassdrum"].includesEqual(n) } } { 1 }
+	{ n.contains("bass") or: { ["sub", "b"].includesEqual(n) } } { 2 }
+	{ ["sd", "cp", "hh", "oh", "ch", "lt", "mt", "ht", "rs", "cr", "cb", "rd", "hc", "ho", "sn"].includesEqual(n)
+		or: { ["snare", "clap", "hat", "dust", "air", "perc", "drum", "noise", "white", "pink", "shak", "ride", "crash", "rim", "tom",
+			"click", "clak", "tink", "cymb", "break", "bell", "top", "cong", "bong", "tamb"].any { |w| n.contains(w) } } } { 3 }
+	{ 0 }
+};
+
+// The group of each lane. An orbit comes out of one output with all its effects, so lanes
+// that share one get the group of the first. Returns (lanes: the groups, routes: orbit ->
+// group, free: the score has no orbits at all, and compile has to add one per group)
+noOrbits = { |lines| lines.any { |l| l.findRegexp("\\.(orbit|o|duckorbit|duck)\\(").notEmpty }.not };
+groupsOf = { |lines, lanes|
+	var orbits = Dictionary.new, free = noOrbits.(lines), all;
+	all = lanes.collect { |x|
+		var text = if(x[\last].isNil) { lines[x[\line]] } { lines.copyRange(x[\line], x[\last]).join("\n") };
+		var name = x[\name], g, orbit, m;
+		if(name == "$") {
+			m = (if(x[\line] > 0) { lines[x[\line] - 1] } { "" }).findRegexp("^ *// *([A-Za-z][A-Za-z0-9]*) *:");
+			if(m.isEmpty) { m = text.findRegexp("[^a-z](s|sound)\\([\"'`][^A-Za-z]*([A-Za-z0-9_]+)"); if(m.notEmpty) { m = [nil, m[2]] } };
+			name = if(m.isEmpty) { "" } { m[1][1] };
+		};
+		g = groupOf.(name);
+		m = text.findRegexp("\\.(orbit|o)\\( *([0-9]+) *\\)");
+		orbit = if(m.isEmpty) { 1 } { m[2][1].asInteger };
+		if(free) { orbit = groupOrbit[g] };
+		if(orbits[orbit].isNil) { orbits[orbit] = g };
+		orbits[orbit]
+	}.asArray;
+	(lanes: all, routes: orbits, free: free)
+};
+
 // What rustel gets. plan: for each lane [plays now, [bar, bar, ...]], the bars where
-// that changes. Returns (lines:, lineOf: the calc's line for each line or nil,
+// that changes. groups: the group of each lane if it needs an orbit for it, else nil. Returns (lines:, lineOf: the calc's line for each line or nil,
 // fix: how much further to the right the calc has the text of that line)
-compile = { |lines, lanes, plan|
+compile = { |lines, lanes, plan, groups|
 	var out = List.new, lineOf = List.new, fix = List.new, starts = Dictionary.new, ends = Dictionary.new;
-	if(plan.every { |p| p[1].isEmpty } and: { plan.collect(_[0]).asArray == audible.(lanes) }) {
+	if(groups.isNil and: { plan.every { |p| p[1].isEmpty } } and: { plan.collect(_[0]).asArray == audible.(lanes) }) {
 		(lines: lines, lineOf: (0 .. lines.size - 1), fix: 0 ! lines.size)
 	} {
-		lanes.do { |x, i| starts[x[\line]] = i; ends[x[\last]] = i };
+		lanes.do { |x, i| starts[x[\line]] = i; if(x[\last].notNil) { ends[x[\last]] = i } };
 		lines.do { |l, n|
 			var i = starts[n], x, p, new, d = 0;
 			if(i.notNil) {
@@ -101,6 +141,7 @@ compile = { |lines, lanes, plan|
 				if(on) { parts.add("t>=" ++ from) };
 				out.add("  .filterWhen(t=>" ++ parts.join("||") ++ ")"); lineOf.add(nil); fix.add(0);
 			};
+			if(i.notNil and: { groups.notNil }) { out.add("  .orbit(" ++ groupOrbit[groups[i]] ++ ")"); lineOf.add(nil); fix.add(0) };
 		};
 		(lines: out.asArray, lineOf: lineOf.asArray, fix: fix.asArray)
 	}
@@ -122,7 +163,8 @@ compile = { |lines, lanes, plan|
 	}
 };
 ~rsLanes = (parseLanes: { |self, lines| parse.(lines) }, whichPlay: { |self, lanes| audible.(lanes) },
-	compileFor: { |self, lines, lanes, plan| compile.(lines, lanes, plan) });
+	groupsFor: { |self, lines, lanes| groupsOf.(lines, lanes) },
+	compileFor: { |self, lines, lanes, plan, groups| compile.(lines, lanes, plan, groups) });
 
 // ---------------------------------------------------------------- songs
 // "// song: A16 B32 C8 loop"           scenes for so many bars each

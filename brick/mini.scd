@@ -239,7 +239,7 @@ scanSamples.().postln;
 
 // ---------------------------------------------------------------- bc_picoterm routing
 if(~ptmBusesReserved.isNil) {
-	s.audioBusAllocator.reserve(1000, 12, false);
+	s.audioBusAllocator.reserve(1000, 20, false);   // 1012 to 1019: rustel.scd's groups
 	s.controlBusAllocator.reserve(16000, 32, false);
 	~ptmBusesReserved = true;
 };

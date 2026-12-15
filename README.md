@@ -267,9 +267,19 @@ More, such as muting lanes by number, is listed under
   score, such as `.lpf(slider(800, 100, 4000, 10))`, gets a cell on
   BrickCollider's SCORE page, named after its lane and what it controls (a `$:`
   lane takes its name from a comment above it, such as `// kick: four to the floor`).
-  While a score is open, BrickCollider shows only this page and SYS. A move
+  A move
   on the Brick also changes the number in the text on the calc, so Ctrl+S keeps
   it. It stays out of the text if you have since changed that number yourself.
+- **Four groups on the Brick.** Rustel has four stereo outputs, and each lane plays
+  into the one of its group: kick, bass, synth or percussion. The name decides: the
+  label, for `$:` the name in the comment above it, else the sound (`bd`, `hh`, ...).
+  Whatever isn't recognised is a synth. BrickCollider's mixer `bc_score`, which loads
+  when a score is opened, has per group a level, filter, drive and effects send, and
+  makes the kick duck the others. Lanes on the same `.orbit()` share their effects and
+  so also the group, the first lane's. In a score without any orbits, rustel gets one
+  added per group; the text on the calc doesn't change. It needs a BrickCollider with
+  `bc_score` and eight inputs, and rustel with the `orbit_output` patch. Without them
+  the score sounds the same, unmixed.
 - **Tempo and bar are shared** with the mini tracks. `tempo 130` changes the
   playing score, and a `setcps(...)` in the score sets the tempo of the mini
   tracks each time it's played. If mini tracks are playing, a new score stays
@@ -463,8 +473,9 @@ The keyboard itself handles these, in any program:
 | Alt+Space | next brightness of the keyboard light |
 | Alt+B | battery level: the LED blinks once (under 33%), twice (under 66%) or three times |
 
-A hold key takes effect about 0.4 s after you press it or let go, because the
-whole score is sent again. Undo can't be undone; Ctrl+P may still have the text.
+A hold key takes effect about 0.1 s after you press it or let go. A solo of a lane that
+is muted, and any hold while a song plays, takes 0.2 to 0.3 s, because the whole score
+is sent again. Undo can't be undone; Ctrl+P may still have the text.
 
 ### Keyboard firmware
 

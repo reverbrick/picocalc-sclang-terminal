@@ -28,7 +28,7 @@ var logPath = dir +/+ "log", uiPath = dir +/+ "ui", maxFile = 500000, follow, re
 var lastLine, field, tick = 0;
 // the score rustel was given: its SHA-256 and where its lines start
 var rev, starts, texts, offset, lastDev = 0, pending = List.new, litAt = 0, lightUp, base94;
-var baseName, run, play, show, shorten, err, failed = false;
+var baseName, run, play, playText, show, shorten, err, failed = false;
 var ended, ctl, ctlPath = dir +/+ "ctl", hasIn, node = 2801, amp;
 var layout, wanted = Dictionary.new, askedAt = 0, waiting = false, serial = 0, slidersPath = "/tmp/picoterm/sliders";
 var takeLayout, sliderName, sendSliders, writeBack, wroteAt = 0, dropSliders, numAfter;
@@ -45,6 +45,9 @@ var song, pollSong, moveTo, sliderNames, setSlider, writeSliders, literal, shown
 // sliders that a song moves: number of the `slider(` in the text -> the value rustel has.
 // grabbed: those moved by hand since the song started
 var moved = Dictionary.new, grabbed = Set.new;
+// hold keys: lanes muted by command, without a new text. sentWant: the lanes that the
+// marks of the last text let play, ids: rustel's number of each lane
+var held = Set.new, sentWant, ids, holdFast, sameText, nIn, routes, route;
 var sync, align = \off, seen = 0, phase, sentTempo, sentTempoAt = -10, lead = -0.008, busy, pollTempo, restartAt = 0;
 // rustel's notes sound this much later than its reports say, next to scsynth's (measured on
 // a recording: 18.5 ms earlier)
@@ -69,8 +72,12 @@ barNow = { if(seenCycle.notNil) { seenCycle + ((Main.elapsedTime - seenAt) * see
 // how: \play, \live (a change while it plays: lanes start and stop on the next bar),
 // \hold (they do so at once) or \scene (a scene key: on the next bar, and it ends a song)
 play = { |lines, how = \play|
+	var new = ~rsLanes.parseLanes(lines);
+	if(how == \hold and: { holdFast.(lines, new, ~rsLanes.whichPlay(new)) }) { nil } { playText.(lines, how) }
+};
+playText = { |lines, how|
 	var running = File.exists(dir +/+ "pid"), new = ~rsLanes.parseLanes(lines), want = ~rsLanes.whichPlay(new), cyc = barNow.(), bar, old;
-	var x = ~rsSong.parseSong(lines, new.size), same, start, hold, full;
+	var x = ~rsSong.parseSong(lines, new.size), same, start, hold, full, was = rev;
 	if(x.isString) { err.(x); x = nil };
 	if(x.notNil and: { new.any { |l| l[\last].isNil } }) { err.("song: a lane ends in ; or its brackets don't close"); x = nil };
 	same = running and: { plan.notNil } and: { cyc.notNil } and: { new.every { |l| l[\last].notNil } }
@@ -107,7 +114,10 @@ play = { |lines, how = \play|
 		plan = ~rsPlan.(old, want, cyc, bar);
 	};
 	lanes = new;
-	sent = ~rsLanes.compileFor(lines, lanes, plan);
+	// each group of lanes has its own output; only a score without orbits gets them added
+	routes = if(nIn >= 8) { ~rsLanes.groupsFor(lines, lanes) };
+	sent = ~rsLanes.compileFor(lines, lanes, plan, if(routes.notNil and: { routes[\free] }) { routes[\lanes] });
+	sentWant = want;
 	if(song.notNil) { moveTo.(lines, cyc ? 0) };
 	// write, then rename: rustel never sees half a score
 	File.use(dir +/+ "new", "w", { |f| sent[\lines].do { |l| f.write(l ++ "\n") } });
@@ -116,6 +126,11 @@ play = { |lines, how = \play|
 	starts = [0] ++ sent[\lines].collect { |l| l.size + 1 }.integrate;
 	("cd " ++ dir ++ " && sha256sum new > rev && mv new score.strudel").systemCmd;
 	rev = File.readAllString(dir +/+ "rev").keep(64);
+	if(running and: { rev == was } and: { ids.notNil }) {
+		// rustel has this very text, and won't list its lanes again
+		held.do { |i| ids[i] !? { |id| ctl.("\"kind\":\"lane_mute\",\"lane\":" ++ id ++ ",\"muted\":false") } };
+		held.clear;
+	} { ids = nil };
 	layout !? { layout[\sliders].do { |x| x[\cur] = x[\orig]; x[\next] = nil } };
 	if(running.not) {
 		seenCycle = nil;
@@ -125,19 +140,48 @@ play = { |lines, how = \play|
 		// silent until then, if mini tracks are playing
 		amp.(if(busy.()) { 0 } { 1 });
 	};
-	run.("start " ++ ~ptmClock.tempo);
+	run.("start " ++ ~ptmClock.tempo ++ " " ++ if(running.not) { route.().collect { |g, o| o.asString ++ ":" ++ g }.join(",") } { "" });
 };
+// the group of each of rustel's 16 orbits (0: the first output, also for what isn't assigned)
+route = { (0 .. 15).collect { |o| (routes !? { routes[\routes][o] }) ? 0 } };
 
 ~rsStop = { |now = false|
-	refire = false; song = nil; moved.clear;
+	refire = false; song = nil; moved.clear; held.clear; ids = nil;
 	pending.clear; align = \off; dropSliders.();
 	if(File.exists(dir +/+ "pid")) { run.(if(now) { "kill" } { "stop" }) }
+};
+
+// Hold keys that silence lanes need no new text: rustel mutes them by command, and lets
+// them play again when the key is let go. False if that isn't possible: a lane that is
+// silent in rustel's text has to play, or something else changed
+sameText = { |a, b|
+	// without marks, and without the sliders' values: rustel has those already
+	var plain = { |lines| var t = lines.copy;
+		~rsLanes.parseLanes(lines).do { |x| t[x[\line]] = lines[x[\line]].keep(x[\at]) ++ x[\name] ++ lines[x[\line]].drop(x[\at] + x[\label].size) };
+		t.join("\n").split($().inject([""], { |acc, p| if(acc.last.endsWith("slider")) { acc ++ [p.drop(p.find(",") ? 0)] } { acc ++ [p] } }).join("(") };
+	plain.(a) == plain.(b)
+};
+holdFast = { |lines, new, want|
+	var ok = File.exists(dir +/+ "pid") and: { song.isNil } and: { ids.notNil } and: { sentWant.notNil } and: { want.size == sentWant.size }
+		and: { want.every { |w, i| w.not or: { sentWant[i] } } }                         // none starts that wasn't playing
+		and: { want.every { |w, i| w or: { sentWant[i].not } or: { ids[i].notNil } } }
+		and: { sameText.(lines, texts) };
+	if(ok) {
+		want.do { |w, i|
+			if(sentWant[i] and: { w == held.includes(i) }) {
+				ctl.("\"kind\":\"lane_mute\",\"lane\":" ++ ids[i] ++ ",\"muted\":" ++ w.not);
+				if(w) { held.remove(i) } { held.add(i) };
+			};
+		};
+		pending.clear;
+	};
+	ok
 };
 
 // this may be the end of an earlier run, after a quick hush and play
 ended = {
 	if((script ++ " status").unixCmdGetStdOut.contains("running").not) {
-		File.delete(dir +/+ "pid"); align = \off; dropSliders.(); song = nil; moved.clear;
+		File.delete(dir +/+ "pid"); align = \off; dropSliders.(); song = nil; moved.clear; held.clear; ids = nil;
 	};
 };
 
@@ -454,7 +498,21 @@ dropSliders = {
 
 // rustel lists the sliders again after every change; that also tells us it took ours
 takeLayout = { |line|
-	var a = line.find("\"sliders\":"), b = line.find(",\"mini_locations\""), r = field.(line.keep(300), "source_revision"), list, code, names;
+	var a = line.find("\"sliders\":"), b = line.find(",\"mini_locations\""), r = field.(line.keep(300), "source_revision"), list, code, names, i;
+	if(r == rev) {
+		// it plays the new text: its orbits may be other groups
+		if(ids.isNil and: { nIn >= 8 }) { route.().do { |g, o| ctl.("\"kind\":\"orbit_output\",\"orbit\":" ++ o ++ ",\"pair\":" ++ g) } };
+		// rustel's numbers of the lanes, by their line in the text it has
+		i = line.find("\"lanes\":[");
+		if(i.notNil) {
+			list = ("{" ++ line.copyRange(i, line.find("]", offset: i)) ++ "}").parseJSON["lanes"] ? [];
+			if(held.notEmpty and: { ids.isNil }) {
+				// a new text has the marks in it: the mutes by command are over
+				list.do { |x| ctl.("\"kind\":\"lane_mute\",\"lane\":" ++ x["id"] ++ ",\"muted\":false") }; held.clear;
+			};
+			ids = lanes.collect { |x| list.detect { |y| sent[\lineOf][y["line"].asInteger - 1] == x[\line] } !? { |y| y["id"].asInteger } }.asArray;
+		};
+	};
 	if(a.notNil and: { b.notNil }) {
 		list = ("{" ++ line.copyRange(a, b - 1) ++ "}").parseJSON["sliders"] ? [];
 		if(layout.notNil and: { layout[\rev] == r }) {
@@ -642,10 +700,18 @@ sync = { |cps, cycle, now|
 };
 
 // ---------------------------------------------------------------- sound
-hasIn = (script ++ " inputs").unixCmdGetStdOut.contains("yes");
+// rustel's four stereo outputs arrive on scsynth's inputs. Their sum goes to the output,
+// and each group to a bus of its own, from where BrickCollider's bc_score takes it
+// (see there: audio 1012 + 2g, g: 0 synth, 1 kick, 2 bass, 3 perc; mini.scd reserves them)
+nIn = (script ++ " inputs").unixCmdGetStdOut.stripWhiteSpace.asInteger;
+hasIn = nIn >= 2;
 amp = { |x| if(hasIn) { s.sendMsg("/n_set", node, \amp, x) } };
 if(hasIn) {
-	SynthDef(\ptm_rustel, { |amp = 1| Out.ar(0, In.ar(NumOutputBuses.ir, 2) * Lag.kr(amp, 0.005)) }).send(s);
+	SynthDef(\ptm_rustel, { |amp = 1|
+		var ins = (nIn div: 2).min(4).collect { |g| In.ar(2 + (2 * g), 2) } * Lag.kr(amp, 0.005);
+		Out.ar(0, ins.sum);
+		if(nIn >= 8) { ins.do { |x, g| Out.ar(1012 + (2 * g), x) } };
+	}).send(s);
 	fork {
 		s.sync;
 		// at the head of the root group: stop-all leaves it alone. One from an earlier run may be there
