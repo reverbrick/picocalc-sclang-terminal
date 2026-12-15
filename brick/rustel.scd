@@ -33,6 +33,8 @@ var ended, ctl, ctlPath = dir +/+ "ctl", hasIn, node = 2801, amp;
 var layout, wanted = Dictionary.new, askedAt = 0, waiting = false, serial = 0, slidersPath = "/tmp/picoterm/sliders";
 var takeLayout, sliderName, sendSliders, writeBack, wroteAt = 0, dropSliders, numAfter;
 var refire = false;
+// a score asked for before the calc reported in: opened when it does
+var waitOpen, waitTill = 0;
 var sync, align = \off, seen = 0, phase, sentTempo, sentTempoAt = -10, lead = -0.008, busy, pollTempo, restartAt = 0;
 // rustel's notes sound this much later than its reports say, next to scsynth's (measured on
 // a recording: 18.5 ms earlier)
@@ -85,6 +87,7 @@ ended = {
 
 ~rsOpen = { |name|
 	var base = baseName.(name), path = pieces +/+ base ++ ext, text, lines;
+	waitOpen = nil;
 	case
 	{ base.isEmpty } { err.("open NAME.strudel") }
 	{ base.size > maxName } { err.("at most " ++ maxName ++ " letters before .strudel") }
@@ -105,7 +108,9 @@ ended = {
 			err.("line " ++ (lines.detectIndex { |l| l.size > maxCols } + 1) ++ " has over " ++ maxCols ++ " characters") }
 		{ lines.any { |l| l.any { |c| c.ascii < 32 or: { c.ascii > 126 } } } } {
 			err.("line " ++ (lines.detectIndex { |l| l.any { |c| c.ascii < 32 or: { c.ascii > 126 } } } + 1) ++ " isn't plain ASCII") }
-		{ ~pt.isNil or: { ~pt[\isUp].value.not } } { err.("the calc isn't connected") }
+		{ ~pt.isNil or: { ~pt[\isUp].value.not } } {
+			waitOpen = name; waitTill = Main.elapsedTime + 10;
+			"waiting for the calc" }
 		{
 			~pt[\piece].(base ++ ext, lines);
 			~rsOnCalc = base ++ ext; ~ptmOnCalc = nil;
@@ -470,8 +475,16 @@ if(hasIn) {
 };
 
 ~rsPoll = {
-	var now = Main.elapsedTime;
+	var now = Main.elapsedTime, name;
 	tick = tick + 1;
+	if(waitOpen.notNil) {
+		if(~pt[\isUp].value) {
+			name = waitOpen; waitOpen = nil;
+			{ ("-> " ++ ~rsOpen.(name)).postln }.defer;
+		} {
+			if(now > waitTill) { waitOpen = nil; err.("the calc isn't connected") };
+		};
+	};
 	if(refire and: { ~pt[\idle].value }) { refire = false; ~pt[\keys].([149]) };   // K_F5
 	if(tick % 3 == 0) { readUi.(); sendSliders.(now); writeBack.(now); pollTempo.(now) };
 	if(tick % 10 == 0) { readLog.() };

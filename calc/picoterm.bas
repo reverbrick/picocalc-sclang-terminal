@@ -3,7 +3,7 @@
 ' mainboard USB-C (CH340 -> COM1 GP0/GP1); see PROTOCOL.md for framing.
 OPTION EXPLICIT
 OPTION DEFAULT INTEGER
-CONST VER$ = "0.12.1"
+CONST VER$ = "0.13.0"
 ' 1 = like an amber monitor, 0 = colours
 CONST AMBER = 1
 CONST COLS = 40, FH = 12
@@ -14,6 +14,10 @@ CONST K_HOME = 134, K_END = 135, K_PGUP = 136, K_PGDN = 137
 CONST K_F1 = 145, K_F2 = 146, K_F3 = 147, K_F4 = 148, K_F5 = 149
 ' Shift+F1 to F5. MMBasic only sees Ctrl 0.3 s after it's pressed, Shift at once
 CONST K_F6 = 150, K_F7 = 151, K_F8 = 152, K_F9 = 153, K_F10 = 154
+' combinations, only with our keyboard firmware (1.F). K_P... come before a digit:
+' mute and solo lane n, hold key n pressed and released, Shift+Left (1), Right (2)
+CONST K_CENT = 155, K_CLT = 156, K_CRT = 157, K_CUP = 158, K_CDN = 159, K_ALT = 139
+CONST K_PMUTE = 138, K_PSOLO = 140, K_PDOWN = 141, K_PUP = 142, K_PSHIFT = 143
 CONST RS = 30, US = 31
 CONST CMD_STOP$ = "CmdPeriod.run;"
 CONST CMD_HUSH$ = "hush"
@@ -63,6 +67,10 @@ DIM TR$(TMX - 1) LENGTH 250
 ' IALL = draw every row
 DIM RW$(TMX - 1) LENGTH 122
 DIM CROW = 0, IALL = 1
+' PFX: first half of a combination; HELD(n) = 1 while a hold key mutes lane n
+' (2 if the lane had the solo mark),
+' HPM: PMOD to go back to when the last one is let go
+DIM PFX = 0, HELD(9), HPM = 0
 CONST WORDC$ = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_$"
 ' history
 DIM H$(HMAX - 1) LENGTH 255
@@ -190,7 +198,7 @@ SUB HandleFrame(f$)
     CASE "A"
       ' lines added to the open piece (keep)
       IF PIECE AND LCNT < LMAX THEN
-        L$(LCNT) = LEFT$(p$, LW - 4) : LCNT = LCNT + 1 : IDIRTY = 2
+        L$(LCNT) = LEFT$(p$, LW - 4) : LCNT = LCNT + 1 : IDIRTY = 2 : HPM = 1
         IF PMOD = 0 THEN PMOD = 1 : SDIRTY = 1
       ENDIF
   END SELECT
@@ -215,6 +223,13 @@ END FUNCTION
 
 ' ---------------------------------------------------------------- keys
 SUB HandleKey(c)
+  LOCAL f
+  IF c = K_PMUTE OR (c >= K_PSOLO AND c <= K_PSHIFT) THEN PFX = c : EXIT SUB
+  IF PFX THEN
+    f = PFX : PFX = 0
+    IF c >= 49 AND c <= 57 THEN Combo f, c - 48 : EXIT SUB
+  ENDIF
+  IF c = K_ALT THEN EXIT SUB
   IF c = 9 OR NUMM THEN
     IF NumKey(c) THEN EXIT SUB
   ENDIF
@@ -269,6 +284,12 @@ SUB HandleKey(c)
     CASE K_PGDN
       SCRB = MAX(0, SCRB - (OROWS - 2))
       ODIRTY = 1 : ODT = TIMER : SDIRTY = 1
+    CASE K_CENT
+      SendBuffer
+    CASE K_CLT
+      WordJump -1
+    CASE K_CRT
+      WordJump 1
     CASE K_F1
       BLOCKMODE = 1 - BLOCKMODE : SDIRTY = 1 : IDIRTY = 2
     CASE K_F2
@@ -282,6 +303,138 @@ SUB HandleKey(c)
     CASE 32 TO 126
       InsText CHR$(c)
   END SELECT
+END SUB
+
+' f = K_P..., d = 1 to 9
+SUB Combo(f, d)
+  LOCAL j, m, a$
+  IF f = K_PSHIFT THEN
+    IF NUMM THEN NumOff
+    IF d = 1 THEN CC = 0 ELSE CC = LEN(L$(CL))
+    IDIRTY = MAX(IDIRTY, 1)
+    EXIT SUB
+  ENDIF
+  IF IsScore() = 0 THEN EXIT SUB
+  IF f = K_PUP THEN
+    IF HELD(d) = 0 THEN EXIT SUB
+    a$ = "_"
+    IF HELD(d) = 2 THEN a$ = "S"
+    HELD(d) = 0
+  ENDIF
+  j = LaneN(d)
+  IF j < 0 THEN
+    IF f <> K_PUP THEN AddOut "no lane " + STR$(d), C_WARN
+    EXIT SUB
+  ENDIF
+  SELECT CASE f
+    CASE K_PMUTE
+      MarkAt j, "_"
+    CASE K_PSOLO
+      MarkAt j, "S"
+    CASE K_PDOWN
+      ' an already muted lane plays while the key is down
+      IF HELD(d) THEN EXIT SUB
+      m = HPM
+      IF MATH(SUM HELD()) = 0 THEN m = PMOD
+      HELD(d) = 1
+      IF LaneMark$(j) = "S" THEN HELD(d) = 2
+      MarkAt j, "_"
+      HPM = m
+    CASE K_PUP
+      m = HPM
+      MarkAt j, a$
+      HPM = m
+      IF MATH(SUM HELD()) = 0 AND HPM = 0 THEN PMOD = 0 : SDIRTY = 1
+  END SELECT
+END SUB
+
+' the mark of the lane that starts on line j: "_", "S" or none
+FUNCTION LaneMark$(j)
+  LOCAL c
+  DO WHILE MID$(L$(j), c + 1, 1) = " "
+    c = c + 1
+  LOOP
+  IF LaneLabel(j, c) > 1 THEN LaneMark$ = MID$(L$(j), c + 1, 1)
+  IF LaneMark$ <> "_" AND LaneMark$ <> "S" THEN LaneMark$ = ""
+END FUNCTION
+
+' the line of the n-th lane, -1 if there is none
+FUNCTION LaneN(n)
+  LOCAL j, c, k
+  LaneN = -1
+  FOR j = 0 TO LCNT - 1
+    c = 0
+    DO WHILE MID$(L$(j), c + 1, 1) = " "
+      c = c + 1
+    LOOP
+    IF LaneLabel(j, c) > 0 THEN
+      k = k + 1
+      IF k = n THEN LaneN = j : EXIT FUNCTION
+    ENDIF
+  NEXT
+END FUNCTION
+
+' to the start of the next or previous word
+SUB WordJump(d)
+  LOCAL p
+  IF d > 0 THEN
+    IF CC >= LEN(L$(CL)) THEN
+      IF CL < LCNT - 1 THEN CL = CL + 1 : CC = 0 : IDIRTY = 2
+      EXIT SUB
+    ENDIF
+    p = CC + 1
+    DO WHILE p <= LEN(L$(CL))
+      IF IsWord(CL, p) = 0 THEN EXIT DO
+      p = p + 1
+    LOOP
+    DO WHILE p <= LEN(L$(CL))
+      IF IsWord(CL, p) THEN EXIT DO
+      p = p + 1
+    LOOP
+    CC = p - 1
+  ELSE
+    IF CC = 0 THEN
+      IF CL > 0 THEN CL = CL - 1 : CC = LEN(L$(CL)) : IDIRTY = 2
+      EXIT SUB
+    ENDIF
+    p = CC
+    DO WHILE p > 0
+      IF IsWord(CL, p) THEN EXIT DO
+      p = p - 1
+    LOOP
+    DO WHILE p > 0
+      IF IsWord(CL, p) = 0 THEN EXIT DO
+      p = p - 1
+    LOOP
+    CC = p
+  ENDIF
+  IDIRTY = MAX(IDIRTY, 1)
+END SUB
+
+FUNCTION IsWord(j, p)
+  IsWord = 0
+  IF INSTR(WORDC$, MID$(L$(j), p, 1)) > 0 THEN IsWord = 1
+END FUNCTION
+
+' to the lane above or below; in other pieces, to the next paragraph
+SUB LaneJump(d)
+  LOCAL j, c
+  j = CL + d
+  DO WHILE j >= 0 AND j < LCNT
+    IF IsScore() THEN
+      c = 0
+      DO WHILE MID$(L$(j), c + 1, 1) = " "
+        c = c + 1
+      LOOP
+      IF LaneLabel(j, c) > 0 THEN EXIT DO
+    ELSEIF L$(j) <> "" THEN
+      IF j = 0 THEN EXIT DO
+      IF L$(j - 1) = "" THEN EXIT DO
+    ENDIF
+    j = j + d
+  LOOP
+  IF j < 0 OR j >= LCNT THEN EXIT SUB
+  CL = j : CC = 0 : IDIRTY = 2
 END SUB
 
 SUB InsText(t$)
@@ -334,6 +487,7 @@ SUB ClearInput
   FOR j = 0 TO LCNT - 1 : L$(j) = "" : NEXT
   LCNT = 1 : CL = 0 : CC = 0 : ITOPL = 0 : HPOS = HCNT : IDIRTY = 2
   LIVE = 0 : LPEND = 0 : HLOK = 0 : HN = 0 : IALL = 1
+  FOR j = 1 TO 9 : HELD(j) = 0 : NEXT
   IF NUMM THEN NumOff
 END SUB
 
@@ -412,6 +566,14 @@ FUNCTION NumKey(c)
       ChangeNum -1, 1
     CASE K_UP
       ChangeNum 1, 1
+    CASE K_CLT
+      ChangeNum -10, 0
+    CASE K_CRT
+      ChangeNum 10, 0
+    CASE K_CDN
+      ChangeNum -10, 1
+    CASE K_CUP
+      ChangeNum 10, 1
     CASE 27
       NumOff
     CASE 13
@@ -422,7 +584,7 @@ FUNCTION NumKey(c)
       ' typing a digit replaces the number
       L$(CL) = LEFT$(L$(CL), NS) + MID$(L$(CL), NS + NN + 1)
       CC = NS : NumOff : NumKey = 0
-    CASE K_F1 TO K_F6, K_F10, 15, 19, 21
+    CASE K_F1 TO K_F6, K_F10, K_CENT, 15, 19, 21
       NumKey = 0
     CASE ELSE
       NumOff : NumKey = 0
@@ -563,8 +725,12 @@ FUNCTION PieceKey(c)
       FireLines CL, CL
     CASE K_F2
       FirePara
-    CASE K_F5
+    CASE K_F5, K_CENT
       FireAll
+    CASE K_CUP
+      LaneJump -1
+    CASE K_CDN
+      LaneJump 1
     CASE 19, K_F6
       SavePiece
     CASE 21, K_F10
@@ -612,7 +778,7 @@ SUB AskGen(c, g$)
 END SUB
 
 SUB Touched
-  HLOK = 0
+  HLOK = 0 : HPM = 1
   IF HN > 0 THEN HN = 0 : IDIRTY = 2 : IALL = 1
   IF PMOD = 0 THEN PMOD = 1 : SDIRTY = 1
 END SUB
@@ -655,6 +821,7 @@ SUB SetSlider(a$)
   FOR m = 0 TO HN - 1
     IF HL(m) = j AND HC(m) > c THEN HC(m) = HC(m) + d
   NEXT
+  HPM = 1
   IF PMOD = 0 THEN PMOD = 1 : SDIRTY = 1
   IF IDIRTY = 0 AND j >= ITOPL AND j < ITOPL + IROWS THEN
     DrawRow j
@@ -682,7 +849,7 @@ END FUNCTION
 ' Strudel's own marks: _ before a lane's label mutes it, S plays only the lanes
 ' that have one. Puts the mark on the lane around the cursor, or takes it off.
 SUB MarkLane(m$)
-  LOCAL j, c, n, a$, b$
+  LOCAL j, c, n
   IF IsScore() = 0 THEN EXIT SUB
   j = CL
   DO
@@ -694,7 +861,17 @@ SUB MarkLane(m$)
     IF n > 0 OR j = 0 THEN EXIT DO
     j = j - 1
   LOOP
-  IF n = 0 THEN AddOut "no lane here ($: or name:)", C_WARN : EXIT SUB
+  IF n = 0 THEN AddOut "no lane here ($: or name:)", C_WARN ELSE MarkAt j, m$
+END SUB
+
+' the same for the lane that starts on line j
+SUB MarkAt(j, m$)
+  LOCAL c, n, a$, b$
+  DO WHILE MID$(L$(j), c + 1, 1) = " "
+    c = c + 1
+  LOOP
+  n = LaneLabel(j, c)
+  IF n = 0 THEN EXIT SUB
   a$ = MID$(L$(j), c + 1, n)
   b$ = ""
   IF n > 1 THEN b$ = LEFT$(a$, 1)
@@ -702,7 +879,10 @@ SUB MarkLane(m$)
   IF b$ <> m$ THEN a$ = m$ + a$
   IF LEN(L$(j)) + LEN(a$) - n > LW - 4 THEN EXIT SUB
   L$(j) = LEFT$(L$(j), c) + a$ + MID$(L$(j), c + n + 1)
-  IF j = CL AND CC > c THEN CC = MAX(c, CC + LEN(a$) - n)
+  IF j = CL AND CC > c THEN
+    CC = MAX(c, CC + LEN(a$) - n)
+    IF NUMM THEN NS = NS + LEN(a$) - n
+  ENDIF
   IDIRTY = 2
   Touched
   IF LIVE THEN SendScore
@@ -792,7 +972,7 @@ SUB SavePiece
   PRINT CHR$(RS); "W"; PNAME$;
   FOR j = 0 TO LCNT - 1 : PRINT CHR$(10); L$(j); : NEXT
   PRINT CHR$(US);
-  PMOD = 0 : SDIRTY = 1
+  PMOD = 0 : HPM = 0 : SDIRTY = 1
 END SUB
 
 ' ---------------------------------------------------------------- history
