@@ -57,7 +57,7 @@ shows the bytes without the 128.
    while the link is down would be typed into the MMBasic prompt.
 2. **Stop and wait.** Wait for the `ACK` after each frame before sending the
    next one, with a timeout of about 2 s. MMBasic's console receive buffer is
-   small, and the calc can be busy redrawing the screen for about 200 ms.
+   small, and the calc can be busy redrawing the screen for up to 0.6 s.
 3. **Sanitize.** Expand tabs. Replace anything outside 0x20–0x7E with `?`
    (this also keeps out 0x03, MMBasic's break character). Split long lines.
 4. **Evaluate `C` payloads as one block.** For sclang's terminal REPL, write

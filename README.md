@@ -212,6 +212,7 @@ computer with rustel.
 
 - The parts of the score that sound light up, as in rustel Studio. When you
   change the text the lights stop until you play it again.
+- Functions, strings, numbers, lane names and comments each have their own shade.
 - Playing doesn't save. A score with an error leaves the last good one playing,
   and the error shows in inverse below the score.
 - `samples("local:")` gives the score the banks in `/mnt/SDCARD/picoterm/samples`.

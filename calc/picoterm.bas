@@ -3,7 +3,7 @@
 ' mainboard USB-C (CH340 -> COM1 GP0/GP1); see PROTOCOL.md for framing.
 OPTION EXPLICIT
 OPTION DEFAULT INTEGER
-CONST VER$ = "0.11.1"
+CONST VER$ = "0.12.0"
 ' 1 = like an amber monitor, 0 = colours
 CONST AMBER = 1
 CONST COLS = 40, FH = 12
@@ -18,6 +18,8 @@ CONST CMD_HUSH$ = "hush"
 
 DIM C_BG, C_OUT, C_ERR, C_WARN, C_RES, C_ECHO, C_BAR, C_BART, C_SEP, C_DIM, C_CUR, C_IN, C_MUTE
 DIM C_LIT, C_LITT
+' parts of a score: other, function, string, number, lane name, comment
+DIM SY(5)
 IF AMBER THEN
   ' deep orange in different shades; errors and the status bar are inverse
   C_BG = RGB(16, 6, 0) : C_OUT = RGB(205, 95, 0) : C_ERR = RGB(255, 80, 0)
@@ -25,12 +27,16 @@ IF AMBER THEN
   C_BAR = RGB(215, 100, 0) : C_BART = C_BG : C_SEP = RGB(56, 22, 0) : C_DIM = RGB(160, 85, 25)
   C_CUR = RGB(255, 200, 110) : C_IN = RGB(255, 135, 0) : C_MUTE = RGB(105, 42, 0)
   C_LIT = RGB(255, 165, 30) : C_LITT = C_BG
+  SY(0) = RGB(190, 88, 0) : SY(1) = C_IN : SY(2) = RGB(255, 200, 110)
+  SY(3) = RGB(255, 85, 10) : SY(4) = RGB(255, 180, 40) : SY(5) = C_DIM
 ELSE
   C_BG = RGB(0, 0, 0) : C_OUT = RGB(190, 190, 190) : C_ERR = RGB(255, 90, 90)
   C_WARN = RGB(255, 200, 0) : C_RES = RGB(255, 255, 255) : C_ECHO = RGB(0, 170, 0)
   C_BAR = RGB(0, 70, 120) : C_BART = C_RES : C_SEP = RGB(30, 30, 30) : C_DIM = RGB(120, 120, 120)
   C_CUR = RGB(0, 255, 0) : C_IN = RGB(0, 255, 0) : C_MUTE = RGB(0, 110, 0)
   C_LIT = RGB(0, 90, 170) : C_LITT = C_RES
+  SY(0) = C_OUT : SY(1) = RGB(90, 170, 255) : SY(2) = C_IN
+  SY(3) = RGB(255, 150, 60) : SY(4) = C_WARN : SY(5) = C_DIM
 ENDIF
 
 ' output: ring buffer of wrapped lines, OCNT = lines ever added
@@ -46,6 +52,16 @@ DIM OCNT = 0, SCRB = 0, ODIRTY = 0, ODT = 0, INERR = 0
 ' input buffer
 DIM L$(LMAX - 1) LENGTH LW
 DIM LCNT = 1, CL = 0, CC = 0, ITOPL = 0, IDIRTY = 2, BLOCKMODE = 0
+' the coloured runs of the score lines on screen, worked out once per text:
+' TS$ = the line, TR$ = its runs, two bytes each: kind + 1, length
+CONST TMX = 19
+DIM TS$(TMX - 1) LENGTH LW
+DIM TR$(TMX - 1) LENGTH 250
+' what is on each row of the input: CHR$(scroll + 1), CHR$(line + 1), text; CROW = the cursor's row,
+' IALL = draw every row
+DIM RW$(TMX - 1) LENGTH 122
+DIM CROW = 0, IALL = 1
+CONST WORDC$ = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_$"
 ' history
 DIM H$(HMAX - 1) LENGTH 255
 DIM HCNT = 0, HPOS = 0
@@ -315,7 +331,7 @@ SUB ClearInput
   LOCAL j
   FOR j = 0 TO LCNT - 1 : L$(j) = "" : NEXT
   LCNT = 1 : CL = 0 : CC = 0 : ITOPL = 0 : HPOS = HCNT : IDIRTY = 2
-  LIVE = 0 : LPEND = 0 : HLOK = 0 : HN = 0
+  LIVE = 0 : LPEND = 0 : HLOK = 0 : HN = 0 : IALL = 1
   IF NUMM THEN NumOff
 END SUB
 
@@ -373,7 +389,7 @@ SUB DrawSpan(j, c, w, lit)
   IF lit THEN
     TEXT (2 + a) * 8, y, MID$(L$(j), off + a + 1, n), "LT", 1, 1, C_LITT, C_LIT
   ELSE
-    TEXT (2 + a) * 8, y, MID$(L$(j), off + a + 1, n), "LT", 1, 1, C_IN, C_BG
+    DrawText j, off + a, n, (2 + a) * 8, y
   ENDIF
   IF j = CL THEN DrawCursor
 END SUB
@@ -595,7 +611,7 @@ END SUB
 
 SUB Touched
   HLOK = 0
-  IF HN > 0 THEN HN = 0 : IDIRTY = 2
+  IF HN > 0 THEN HN = 0 : IDIRTY = 2 : IALL = 1
   IF PMOD = 0 THEN PMOD = 1 : SDIRTY = 1
 END SUB
 
@@ -700,7 +716,7 @@ SUB SetLayout(m)
   ENDIF
   CLS C_BG
   FOR r = 0 TO ORMAX - 1 : SHOWN(r) = -2 : NEXT
-  SCRB = 0 : ODIRTY = 1 : IDIRTY = 2 : SDIRTY = 1 : ITOPL = 0
+  SCRB = 0 : ODIRTY = 1 : IDIRTY = 2 : SDIRTY = 1 : ITOPL = 0 : IALL = 1
   DrawSep
 END SUB
 
@@ -915,32 +931,97 @@ END SUB
 
 SUB DrawRow(j)
   ' input row for buffer line j, with horizontal scroll on the cursor line
-  LOCAL off, y, p$, s$, col
+  LOCAL off, y, n, p$
   y = (ITOP + j - ITOPL) * FH
-  col = C_IN
   IF PIECE THEN
     p$ = "  "
-    IF LEFT$(L$(j), 2) = "//" THEN col = C_DIM
-    IF LEFT$(L$(j), 6) = "scene " THEN col = C_WARN
-    IF LEFT$(L$(j), 1) = "_" THEN col = C_MUTE
   ELSEIF j = 0 THEN
     p$ = "> "
   ELSE
     p$ = ". "
   ENDIF
   off = RowOff(j)
-  s$ = MID$(L$(j), off + 1, IW)
-  TEXT 0, y, p$ + s$ + SPACE$(IW - LEN(s$)), "LT", 1, 1, col, C_BG
+  n = MAX(0, MIN(IW, LEN(L$(j)) - off))
+  TEXT 0, y, p$, "LT", 1, 1, C_IN, C_BG
+  IF n > 0 THEN DrawText j, off, n, 16, y
+  IF n < IW THEN TEXT (2 + n) * 8, y, SPACE$(IW - n), "LT", 1, 1, C_IN, C_BG
   IF j = CL THEN DrawCursor
 END SUB
 
-' horizontal scroll of line j: only the cursor line scrolls
+' n characters of line j after the first f, in their colours
+SUB DrawText(j, f, n, x, y)
+  LOCAL t, q, e, a, b, col
+  col = C_IN
+  IF PIECE THEN
+    IF LEFT$(L$(j), 1) = "_" THEN
+      col = C_MUTE
+    ELSEIF LEFT$(L$(j), 2) = "//" THEN
+      col = C_DIM
+    ELSEIF IsScore() THEN
+      t = j MOD TMX
+      IF TS$(t) <> L$(j) THEN Syntax j, t
+      q = 0
+      FOR e = 1 TO LEN(TR$(t)) - 1 STEP 2
+        a = MAX(q, f) : q = q + ASC(MID$(TR$(t), e + 1, 1)) : b = MIN(q, f + n)
+        IF b > a THEN TEXT x + (a - f) * 8, y, MID$(L$(j), a + 1, b - a), "LT", 1, 1, SY(ASC(MID$(TR$(t), e, 1)) - 1), C_BG
+        IF q >= f + n THEN EXIT FOR
+      NEXT
+      EXIT SUB
+    ELSEIF LEFT$(L$(j), 6) = "scene " THEN
+      col = C_WARN
+    ENDIF
+  ENDIF
+  TEXT x, y, MID$(L$(j), f + 1, n), "LT", 1, 1, col, C_BG
+END SUB
+
+' split line j of a score into coloured runs, kept in slot t
+SUB Syntax(j, t)
+  LOCAL p, q, n, m, kd, lk, ln, z$, c$, w$
+  z$ = L$(j) : n = LEN(z$) : p = 1 : lk = 0 : ln = 0 : w$ = ""
+  DO WHILE p <= n
+    c$ = MID$(z$, p, 1) : q = p + 1 : kd = 0
+    IF c$ = CHR$(34) OR c$ = "'" OR c$ = "`" THEN
+      q = INSTR(p + 1, z$, c$) + 1 : kd = 2
+      IF q = 1 THEN q = n + 1
+    ELSEIF c$ = "/" AND MID$(z$, p + 1, 1) = "/" THEN
+      q = n + 1 : kd = 5
+    ELSEIF IsDig(c$) OR (c$ = "." AND IsDig(MID$(z$, p + 1, 1))) THEN
+      kd = 3
+      DO WHILE q <= n
+        IF INSTR("0123456789.", MID$(z$, q, 1)) = 0 THEN EXIT DO
+        q = q + 1
+      LOOP
+    ELSEIF INSTR(WORDC$, c$) OR (c$ = "." AND p < n) THEN
+      DO WHILE q <= n
+        IF INSTR(WORDC$, MID$(z$, q, 1)) = 0 THEN EXIT DO
+        q = q + 1
+      LOOP
+      ' ".lpf(" is one run, to draw faster
+      IF MID$(z$, q, 1) = "(" THEN kd = 1 : q = q + 1
+      IF p = 1 AND MID$(z$, q, 1) = ":" THEN kd = 4 : q = q + 1
+    ENDIF
+    DO WHILE MID$(z$, q, 1) = " "
+      q = q + 1
+    LOOP
+    ' join it to the run before if it has the same colour
+    m = q - p
+    IF kd = lk THEN
+      ln = ln + m
+    ELSE
+      IF ln > 0 THEN w$ = w$ + CHR$(lk + 1) + CHR$(ln)
+      lk = kd : ln = m
+    ENDIF
+    p = q
+  LOOP
+  IF ln > 0 THEN w$ = w$ + CHR$(lk + 1) + CHR$(ln)
+  TR$(t) = w$ : TS$(t) = z$
+END SUB
+
 FUNCTION RowOff(j)
   RowOff = 0
   IF j = CL AND CC >= IW THEN RowOff = CC - IW + 1
 END FUNCTION
 
-' the cursor, or the selected number
 SUB DrawCursor
   LOCAL y, off, s$
   y = (ITOP + CL - ITOPL) * FH : off = RowOff(CL)
@@ -954,21 +1035,31 @@ SUB DrawCursor
 END SUB
 
 SUB DrawInput
-  LOCAL r
+  LOCAL r, tp, m, v$
   IF PIECE AND IDIRTY = 2 THEN SDIRTY = 1
-  IF CL < ITOPL THEN ITOPL = CL : IDIRTY = 2
-  IF CL > ITOPL + IROWS - 1 THEN ITOPL = CL - IROWS + 1 : IDIRTY = 2
-  IF IDIRTY = 1 THEN
-    DrawRow CL
+  tp = ITOPL
+  ' a piece scrolls by some lines at once: drawing all rows is slow
+  m = 0
+  IF PIECE THEN m = 5
+  IF CL < ITOPL THEN ITOPL = MAX(0, CL - m)
+  IF CL > ITOPL + IROWS - 1 THEN ITOPL = MAX(0, MIN(CL, MAX(CL - IROWS + 1, MIN(LCNT - IROWS, CL - IROWS + 1 + m))))
+  IF IDIRTY = 1 AND ITOPL = tp AND IALL = 0 THEN
+    DrawRow CL : RW$(CL - ITOPL) = CHR$(RowOff(CL) + 1) + CHR$(CL + 1) + L$(CL)
   ELSE
+    ' only the rows that differ, and those the cursor left and came to
     FOR r = 0 TO IROWS - 1
       IF ITOPL + r < LCNT THEN
-        DrawRow ITOPL + r
+        v$ = CHR$(RowOff(ITOPL + r) + 1) + CHR$(ITOPL + r + 1) + L$(ITOPL + r)
+        IF IALL OR r = CROW OR ITOPL + r = CL OR RW$(r) <> v$ OR PIECE = 0 THEN DrawRow ITOPL + r
       ELSE
-        TEXT 0, (ITOP + r) * FH, SPACE$(COLS), "LT", 1, 1, C_IN, C_BG
+        v$ = ""
+        IF IALL OR r = CROW OR RW$(r) <> "" THEN TEXT 0, (ITOP + r) * FH, SPACE$(COLS), "LT", 1, 1, C_IN, C_BG
       ENDIF
+      RW$(r) = v$
     NEXT
+    IALL = 0
   ENDIF
+  CROW = CL - ITOPL
   FOR r = 0 TO HN - 1 : DrawSpan HL(r), HC(r), HW(r), 1 : NEXT
   IDIRTY = 0
 END SUB
