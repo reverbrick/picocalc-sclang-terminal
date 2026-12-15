@@ -3,7 +3,7 @@
 ' mainboard USB-C (CH340 -> COM1 GP0/GP1); see PROTOCOL.md for framing.
 OPTION EXPLICIT
 OPTION DEFAULT INTEGER
-CONST VER$ = "0.11.0"
+CONST VER$ = "0.11.1"
 ' 1 = like an amber monitor, 0 = colours
 CONST AMBER = 1
 CONST COLS = 40, FH = 12
@@ -19,12 +19,12 @@ CONST CMD_HUSH$ = "hush"
 DIM C_BG, C_OUT, C_ERR, C_WARN, C_RES, C_ECHO, C_BAR, C_BART, C_SEP, C_DIM, C_CUR, C_IN, C_MUTE
 DIM C_LIT, C_LITT
 IF AMBER THEN
-  ' one phosphor in different brightness; errors and the status bar are inverse
-  C_BG = RGB(16, 8, 0) : C_OUT = RGB(200, 130, 0) : C_ERR = RGB(255, 190, 40)
-  C_WARN = RGB(255, 200, 80) : C_RES = RGB(255, 220, 130) : C_ECHO = RGB(150, 95, 0)
-  C_BAR = RGB(220, 145, 0) : C_BART = C_BG : C_SEP = RGB(48, 28, 0) : C_DIM = RGB(150, 95, 0)
-  C_CUR = RGB(255, 200, 80) : C_IN = RGB(255, 176, 0) : C_MUTE = RGB(100, 60, 0)
-  C_LIT = RGB(255, 176, 0) : C_LITT = C_BG
+  ' deep orange in different shades; errors and the status bar are inverse
+  C_BG = RGB(16, 6, 0) : C_OUT = RGB(205, 95, 0) : C_ERR = RGB(255, 80, 0)
+  C_WARN = RGB(255, 180, 40) : C_RES = RGB(255, 200, 110) : C_ECHO = RGB(165, 60, 0)
+  C_BAR = RGB(215, 100, 0) : C_BART = C_BG : C_SEP = RGB(56, 22, 0) : C_DIM = RGB(160, 85, 25)
+  C_CUR = RGB(255, 200, 110) : C_IN = RGB(255, 135, 0) : C_MUTE = RGB(105, 42, 0)
+  C_LIT = RGB(255, 165, 30) : C_LITT = C_BG
 ELSE
   C_BG = RGB(0, 0, 0) : C_OUT = RGB(190, 190, 190) : C_ERR = RGB(255, 90, 90)
   C_WARN = RGB(255, 200, 0) : C_RES = RGB(255, 255, 255) : C_ECHO = RGB(0, 170, 0)
