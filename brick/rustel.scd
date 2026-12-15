@@ -39,6 +39,12 @@ var waitOpen, waitTill = 0;
 // lanes.scd: the text rustel has (sent), where its lines are on the calc, and which
 // lanes play until which bar
 var sent, lanes, plan, seenCycle, seenAt, seenCps, flushedAt = 0, barNow, hist, dice;
+// the song (lanes.scd) that plays: x: the song, start: its first bar, name: the score's,
+// base: the lanes' marks when it started, part: what was announced, until: how far the plan goes
+var song, pollSong, moveTo, sliderNames, setSlider, writeSliders, literal, shownAt = 0, touchedAt = 0;
+// sliders that a song moves: number of the `slider(` in the text -> the value rustel has.
+// grabbed: those moved by hand since the song started
+var moved = Dictionary.new, grabbed = Set.new;
 var sync, align = \off, seen = 0, phase, sentTempo, sentTempoAt = -10, lead = -0.008, busy, pollTempo, restartAt = 0;
 // rustel's notes sound this much later than its reports say, next to scsynth's (measured on
 // a recording: 18.5 ms earlier)
@@ -60,20 +66,49 @@ run = { |what| (script ++ " " ++ what).unixCmd(postOutput: false) };
 // the cycle that sounds now
 barNow = { if(seenCycle.notNil) { seenCycle + ((Main.elapsedTime - seenAt) * seenCps) } };
 
-// how: \play, \live (a change while it plays: lanes start and stop on the next bar) or
-// \hold (they do so at once)
+// how: \play, \live (a change while it plays: lanes start and stop on the next bar),
+// \hold (they do so at once) or \scene (a scene key: on the next bar, and it ends a song)
 play = { |lines, how = \play|
 	var running = File.exists(dir +/+ "pid"), new = ~rsLanes.parseLanes(lines), want = ~rsLanes.whichPlay(new), cyc = barNow.(), bar, old;
-	if(running and: { plan.notNil } and: { cyc.notNil } and: { new.every { |x| x[\last].notNil } }
-		and: { new.collect(_[\name]).asArray == lanes.collect(_[\name]).asArray }) {
+	var x = ~rsSong.parseSong(lines, new.size), same, start, hold, full;
+	if(x.isString) { err.(x); x = nil };
+	if(x.notNil and: { new.any { |l| l[\last].isNil } }) { err.("song: a lane ends in ; or its brackets don't close"); x = nil };
+	same = running and: { plan.notNil } and: { cyc.notNil } and: { new.every { |l| l[\last].notNil } }
+		and: { new.collect(_[\name]).asArray == lanes.collect(_[\name]).asArray };
+	if(same) {
 		old = plan;
 		// rustel needs `ahead` seconds to take a new text
 		if(how != \hold) { bar = (cyc + (ahead * seenCps)).ceil.asInteger };
 		// a played text with other marks starts at once, unless it is what we wait for
-		if(how == \play and: { want != plan.collect { |p| if(p[1].size.odd) { p[0].not } { p[0] } } }) { bar = nil };
+		if(how == \play and: { song.isNil } and: { want != plan.collect { |p| if(p[1].size.odd) { p[0].not } { p[0] } } }) { bar = nil };
 	};
-	plan = ~rsPlan.(old, want, cyc, bar); lanes = new;
+	// a song starts with F5, goes on after changes, and ends with a scene key
+	// (its moves go on: sliders don't jump back)
+	if(how == \scene and: { song.notNil } and: { song[\x][\parts].notEmpty }) { song[\off] = true; "-> song off: F5 starts it again".postln };
+	if(song.notNil and: { song[\off] == true }) { if(how == \play) { song = nil } { x !? { x[\parts] = [] } } };
+	if(running.not or: { song.notNil and: { song[\name] != ~rsOnCalc } }) { song = nil };
+	if(x.isNil or: { song.isNil and: { how != \play } }) { song = nil } {
+		if(song.isNil) {
+			start = if(running and: { cyc.notNil }) { (cyc + (ahead * seenCps)).ceil.asInteger } { 0 };
+			song = (start: start, name: ~rsOnCalc, base: want); moved.clear; grabbed.clear;
+			if(x[\parts].notEmpty) { bar = start };
+		};
+		song[\x] = x;
+		if(song[\base].size != want.size) { song[\base] = want };
+	};
+	if(song.isNil) { moved.clear };
+	if(song.notNil and: { x[\parts].notEmpty }) {
+		cyc = cyc ? 0;
+		hold = want.collect { |w, i| if(w == song[\base][i]) { nil } { w } };
+		full = ~rsSong.planSong(x, song[\start], if(running) { cyc } { 0 }, hold);
+		song[\until] = full[1];
+		plan = if(same) { ~rsSong.joinPlans(old, full[0], cyc, bar ? cyc) } { full[0] };
+	} {
+		plan = ~rsPlan.(old, want, cyc, bar);
+	};
+	lanes = new;
 	sent = ~rsLanes.compileFor(lines, lanes, plan);
+	if(song.notNil) { moveTo.(lines, cyc ? 0) };
 	// write, then rename: rustel never sees half a score
 	File.use(dir +/+ "new", "w", { |f| sent[\lines].do { |l| f.write(l ++ "\n") } });
 	pending.clear;
@@ -94,7 +129,7 @@ play = { |lines, how = \play|
 };
 
 ~rsStop = { |now = false|
-	refire = false;
+	refire = false; song = nil; moved.clear;
 	pending.clear; align = \off; dropSliders.();
 	if(File.exists(dir +/+ "pid")) { run.(if(now) { "kill" } { "stop" }) }
 };
@@ -102,7 +137,7 @@ play = { |lines, how = \play|
 // this may be the end of an earlier run, after a quick hush and play
 ended = {
 	if((script ++ " status").unixCmdGetStdOut.contains("running").not) {
-		File.delete(dir +/+ "pid"); align = \off; dropSliders.();
+		File.delete(dir +/+ "pid"); align = \off; dropSliders.(); song = nil; moved.clear;
 	};
 };
 
@@ -202,7 +237,7 @@ dice = { |lines, at|
 	case
 	{ lines.size > 1 and: { head[0] == "piece" } and: {
 		if(head.size == 1) { ~rsOnCalc.notNil } { ~rsIs.(head[1]) } } } {
-		// calc 0.14: "piece NAME.strudel play|live|hold"
+		// calc 0.14: "piece NAME.strudel play|live|hold"; from 0.15 also scene
 		{
 			play.(lines.drop(1), (head[2] ? "play").asSymbol);
 			if(head.size > 1) { ~rsHist.keepText(baseName.(head[1]), lines.drop(1), (head[2] ? "play") != "play") };
@@ -398,6 +433,20 @@ sliderName = { |code, from|
 	if(lane.size > 1) { lane ++ " " ++ what } { what }
 };
 
+// the sliders of a score: where the value starts, and the name
+sliderNames = { |code, at|
+	var names = List.new;
+	at.collect { |from|
+		var name = sliderName.(code, from), n = 1;
+		while { names.includesEqual(name) } { n = n + 1; name = name.keep(10).stripWhiteSpace; if(name.contains(" ") and: { name.last.isDecDigit }) { name = name.drop(-1).stripWhiteSpace }; name = name ++ " " ++ n };
+		names.add(name);
+		name
+	}
+};
+
+// the value that starts at `from` in the text
+literal = { |code, from| var i = from; while { i < code.size and: { ",)".includes(code[i]).not } } { i = i + 1 }; code.copyRange(from, i - 1) };
+
 dropSliders = {
 	layout = nil; wanted.clear; waiting = false;
 	if(File.exists(slidersPath)) { File.delete(slidersPath) };
@@ -418,26 +467,30 @@ takeLayout = { |line|
 			waiting = false;
 		} {
 			if(r == rev) {
-				code = sent[\lines].join("\n"); names = List.new; serial = serial + 1;
+				code = sent[\lines].join("\n"); serial = serial + 1;
+				names = sliderNames.(code, list.collect { |x| x["from"].asInteger });
 				wanted.clear; waiting = false;
-				layout = (gen: numAfter.(line, "generation"), rev: r, sliders: list.collect { |x|
-					var from = x["from"].asInteger, orig = code.copyRange(from, x["to"].asInteger - 1), name, n = 1;
-					name = sliderName.(code, from);
-					while { names.includesEqual(name) } { n = n + 1; name = name.keep(10).stripWhiteSpace; if(name.contains(" ") and: { name.last.isDecDigit }) { name = name.drop(-1).stripWhiteSpace }; name = name ++ " " ++ n };
-					names.add(name);
-					(id: x["id"], from: from, orig: orig, cur: orig, name: name, step: x["step"].asFloat,
-						row: [x["value"], x["min"], x["max"], x["step"]].join(" "),
+				layout = (gen: numAfter.(line, "generation"), rev: r, sliders: list.collect { |x, i|
+					var from = x["from"].asInteger, orig = code.copyRange(from, x["to"].asInteger - 1), nth = code.keep(from).findAll("slider(").size, cur = orig;
+					// the calc still has the value from before the song moved it
+					if(moved[nth].notNil) { cur = literal.(texts.join("\n"), (texts.join("\n").findAll("slider(")[nth - 1]) + 7) };
+					(id: x["id"], from: from, orig: orig, cur: cur, name: names[i], step: x["step"].asFloat,
+						val: x["value"], range: [x["min"], x["max"], x["step"]],
 						// which `slider(` of the text it is, for the calc
-						nth: code.keep(from).findAll("slider(").size)
+						nth: nth)
 				});
-				// "end": a reader can tell a half-written file
-				File.use(slidersPath, "w", { |f|
-					f.write(serial.asString ++ "\n");
-					layout[\sliders].do { |x| f.write(x[\row] ++ " " ++ x[\name] ++ "\n") };
-					f.write("end\n") });
+				writeSliders.();
 			};
 		};
 	};
+};
+
+// the list for BrickCollider. "end": a reader can tell a half-written file
+writeSliders = {
+	File.use(slidersPath, "w", { |f|
+		f.write(serial.asString ++ "\n");
+		layout[\sliders].do { |x| f.write(([x[\val]] ++ x[\range] ++ [x[\name]]).join(" ") ++ "\n") };
+		f.write("end\n") });
 };
 
 // rustel takes a slider only for the generation it reported last, and each change
@@ -467,9 +520,72 @@ OSCdef(\rsSlider, { |msg|
 	var i = msg[2].asInteger, v = msg[3].asString, x;
 	if(layout.notNil and: { msg[1] == serial } and: { v.notEmpty } and: { v.every { |c| c.isDecDigit or: { "-.".includes(c) } } }) {
 		x = layout[\sliders][i];
-		if(x.notNil) { wanted[i] = v; x[\next] = if(v == x[\cur]) { nil } { v } };
+		if(x.notNil) {
+			wanted[i] = v; x[\val] = v; x[\next] = if(v == x[\cur]) { nil } { v }; touchedAt = Main.elapsedTime;
+			// a hand on the knob wins over the song's move
+			if(moved[x[\nth]].notNil) { moved.removeAt(x[\nth]); grabbed.add(x[\name]); ("-> " ++ x[\name] ++ " is yours now").postln };
+		};
 	};
 }, '/picoterm/slider').permanent_(true);
+
+// ---------------------------------------------------------------- songs
+// put the values of a song's moves into the text for rustel
+moveTo = { |lines, cyc|
+	var code = sent[\lines].join("\n"), at = code.findAll("slider(") ? [], names = sliderNames.(code, at + 7), shift = 0;
+	moved.clear;
+	names.do { |name, i|
+		var m = song[\x][\moves].detect { |m| m[\name] == name.toLower }, from = at[i] + 7 + shift, old, step, v;
+		if(m.notNil and: { grabbed.includes(name).not }) {
+			old = literal.(code, from);
+			step = code.copyRange(from, from + 60).findRegexp("^[^,)]*,[^,)]*,[^,)]*,([0-9.]+)");
+			step = if(step.isEmpty) { 0.001 } { step[1][1].asFloat };
+			v = setSlider.(~rsSong.moveAt(song[\x], m, cyc - song[\start]), step);
+			code = code.keep(from) ++ v ++ code.drop(from + old.size); shift = shift + v.size - old.size;
+			moved[i + 1] = v;
+		};
+	};
+	song[\x][\moves].do { |m| if(names.any { |n| n.toLower == m[\name] }.not and: { song[\told] != m[\name] }) {
+		song[\told] = m[\name]; ("WARNING: move: no slider " ++ m[\name]).postln } };
+	sent[\lines] = code.split($\n);
+};
+// a value on a step, as text
+setSlider = { |v, step| v = v.round(max(step, 0.0001)).round(0.0001); if(v == v.round(1)) { v.asInteger.asString } { v.asString } };
+
+// a few times a second while a song plays
+pollSong = { |now|
+	var cyc = barNow.(), x, part, end, did = false;
+	if(song.notNil and: { cyc.notNil } and: { align == \on }) {
+		x = song[\x];
+		part = ~rsSong.partAt(x, song[\start], cyc);
+		if(part.notNil and: { [part[0], part[2]] != song[\part] }) {
+			song[\part] = [part[0], part[2]];
+			("-> song: " ++ part[1][\name] ++ " for " ++ part[1][\bars] ++ " bars, " ++ (part[0] + 1) ++ " of " ++ x[\parts].size).postln;
+		};
+		if(layout.notNil and: { layout[\rev] == rev } and: { waiting.not }) {
+			layout[\sliders].do { |y, i|
+				var m, v;
+				if(moved[y[\nth]].notNil) {
+					m = x[\moves].detect { |m| m[\name] == y[\name].toLower };
+					v = m !? { setSlider.(~rsSong.moveAt(x, m, cyc - song[\start]), y[\step]) };
+					if(v.notNil and: { v != moved[y[\nth]] }) { moved[y[\nth]] = v; y[\val] = v; wanted[i] = v; did = true };
+				};
+			};
+			// BrickCollider shows where they are, but not while a knob is turned
+			if((did or: { song[\stale] == true }) and: { now - shownAt > 1 }) {
+				if(now - touchedAt > 1.5) { writeSliders.(); shownAt = now; song[\stale] = false } { song[\stale] = true };
+			} { if(did) { song[\stale] = true } };
+		};
+		end = ~rsSong.endBar(x, song[\start]);
+		case
+		{ end.notNil and: { cyc >= end } } {
+			song = nil; "-> end of the song".postln;
+			// F4 on the calc, so that it knows; mini tracks go on
+			if(busy.()) { ~rsStop.() } { ~pt[\keys].([148]) };
+		}
+		// a song that repeats: send the next passes in time
+		{ song[\until].notNil and: { song[\until] - cyc < 48 } } { play.(texts, \live) };
+	};
+};
 
 // ---------------------------------------------------------------- tempo and bar
 busy = { ~ptmSong.notNil or: { (~ptmTracks ? ()).keys.any { |n| Pdef(("pt_" ++ n).asSymbol).isPlaying } } };
@@ -552,6 +668,7 @@ if(hasIn) {
 	if(refire and: { ~pt[\idle].value }) { refire = false; ~pt[\keys].([149]) };   // K_F5
 	if(tick % 3 == 0) { readUi.(); sendSliders.(now); writeBack.(now); pollTempo.(now) };
 	if(tick % 10 == 0) { readLog.() };
+	if(tick % 12 == 0) { pollSong.(now) };
 	if(now - flushedAt > 3) { flushedAt = now; ~rsHist[\flush].value };
 	lightUp.();
 };

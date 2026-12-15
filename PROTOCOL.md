@@ -21,7 +21,7 @@ Every message is a frame: `RS` (0x1E), one type letter, a payload, then `US`
 |---|---|
 | `RS H picoterm <ver> mm<MMBasic> kb<keyboard> bat<percent> US` | Heartbeat, every 2 s while the program runs. From 0.10 with the versions of MMBasic and of the keyboard's firmware (`?` if unknown), from 0.14 with the calc's battery (`-1` if unknown) |
 | `RS C <code> US` | A code block to evaluate. Lines are separated by LF (0x0A). Any length. |
-| `RS C piece NAME.strudel LF line LF line ... US` | Play a whole Strudel score through rustel (0.5). Older versions send `piece` without the name. From 0.14 a word follows the name: `play`, `live` (an edit or a mute while it plays: lanes change on the bar) or `hold` (at once). |
+| `RS C piece NAME.strudel LF line LF line ... US` | Play a whole Strudel score through rustel (0.5). Older versions send `piece` without the name. From 0.14 a word follows the name: `play`, `live` (an edit or a mute while it plays: lanes change on the bar) `hold` (at once) or, from 0.15, `scene` (like `live`, and it ends the order of a song). |
 | `RS C hist NAME.strudel back LF line ... US` | The version played before this text, or with `next` the one after. Comes back as an opened score, then `M` (0.14) |
 | `RS C dice NAME.strudel <line> LF line ... US` | Write the lane around that line (from 0) anew. Comes back as `R` and `I` frames (0.14) |
 | `RS W name LF line LF line ... US` | Save the piece view's text as piece `name` (0.4) |

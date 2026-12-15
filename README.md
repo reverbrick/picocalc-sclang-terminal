@@ -18,6 +18,7 @@ brick/picoterm.scd       Brick: server setup + serial bridge, inside sclang
 brick/mini.scd           Brick: one-line track grammar (Tidal mini-notation) + sound kit
 brick/picoterm.sh        Brick: start / stop / status / upload / eval / log
 tools/install-brick.sh   push everything to the Brick over adb, with Pmini
+tools/backup-scores.sh   copy the scores, their history and the recordings from the Brick
 tools/push-samples.sh    copy your own sample banks to the Brick and rescan
 tools/install-dirt-samples.sh  put Tidal's Dirt-Samples on the Brick's card
 host/picoterm_host.py    Linux host: bridge, test host, uploader; reference protocol implementation
@@ -89,6 +90,17 @@ adb shell /mnt/SDCARD/picoterm/picoterm.sh upload /mnt/SDCARD/picoterm/picoterm.
 The steps are the same as `--upload` below (Ctrl+C, `AUTOSAVE`, list back and
 compare, `RUN`), done by the bridge itself. It pauses while uploading and
 reconnects when picoterm's heartbeat comes back.
+
+Your scores and pieces exist only on the Brick's SD card. Copy them to a computer now
+and then:
+
+```
+tools/backup-scores.sh        # to ~/picoterm-backup
+```
+
+It takes the scores and pieces, their versions, BrickCollider's sets and its recordings,
+and checks each copy. The folder is a local git repository; nothing in it is ever
+deleted.
 
 ## Live coding with one-line tracks (mini)
 
@@ -231,6 +243,19 @@ More, such as muting lanes by number, is listed under
 - **Scenes.** Four sets of lanes, A to D, for switching on the bar. They are kept
   in the score as comments, `// scene A: 1 2 5`, with the lanes counted from the top:
   if you add or remove a lane, store them again.
+- **Songs.** With the line `// song: A16 B32 C8 B32` in the score, F5 plays scene A
+  for 16 bars, then B for 32, and so on, and stops after the last one. `loop` at the
+  end repeats it. The calc shows each scene as it starts; the marks in the text don't
+  change. A mute or solo during a song changes only the lanes whose mark changed, and
+  they follow the song again when you take it back. A scene key takes over: the order
+  ends, and F5 starts the song again from its first bar. F5 while the song plays sends
+  your changes and the song goes on; for a new start, F4 and then F5.
+- **Moving sliders.** `// move bed lpf: 500 3000 64` takes the slider `bed lpf` (the
+  name on the Brick's SCORE page) from 500 to 3000 in 64 bars, from the first bar on;
+  `// move bed lpf: 500 3000 64 at 16` from bar 16 on, and `// move bed lpf: 500 3000 B`
+  over each scene B of the song. Filters move evenly in octaves, everything else in a
+  straight line. The number in the text stays as it is. Turn the knob on the Brick and
+  it's yours until the score is stopped. It works without a song, too.
 - **Versions.** The Brick keeps a copy each time you play or save a score, in
   `/mnt/SDCARD/picoterm/history/NAME` (the last 50; changes made while it plays
   count as one). Going back or forward keeps what is on the screen too, and if the
