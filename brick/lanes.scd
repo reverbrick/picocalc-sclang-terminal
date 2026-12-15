@@ -5,11 +5,16 @@
 // a condition: .filterWhen(t=>t<12) stops it there, t>=12 starts it there. rustel gets
 // that text; the calc keeps the plain one with Strudel's marks (_ and S).
 //
+// Groups: rustel has four stereo outputs, one each for synths, kick, bass and percussion,
+// so that BrickCollider's bc_score can mix them. An orbit goes to the output of its group.
+//
+// Songs: the same, with all the bars where the scenes of a song change.
+//
 // Versions: a copy of each score that was played, in history/NAME/, for Ctrl+P and
 // Ctrl+N on the calc.
 (
 var histDir = "/mnt/SDCARD/picoterm/history", keep = 50, maxNames = 100;
-var label, lastLine, parse, audible, compile;
+var label, lastLine, parse, audible, compile, groupOf, groupsOf, noOrbits, groupOrbit = [3, 1, 2, 6];   // the orbits that gen.scd uses too
 var hist, load, write, same;
 
 // [indentation, label] if the line starts a lane, else nil
@@ -71,15 +76,52 @@ audible = { |lanes|
 	lanes.collect { |x| if(solo) { x[\mark] == "S" } { x[\mark] != "_" } }.asArray
 };
 
+// The group a name belongs to: 0 synth, 1 kick, 2 bass, 3 perc (the order of rustel's
+// outputs: what isn't assigned comes out of the first pair)
+groupOf = { |name|
+	var n = name.toLower.select(_.isAlpha);
+	case
+	{ n.contains("kick") or: { ["bd", "k", "bassdrum"].includesEqual(n) } } { 1 }
+	{ n.contains("bass") or: { ["sub", "b"].includesEqual(n) } } { 2 }
+	{ ["sd", "cp", "hh", "oh", "ch", "lt", "mt", "ht", "rs", "cr", "cb", "rd", "hc", "ho", "sn"].includesEqual(n)
+		or: { ["snare", "clap", "hat", "dust", "air", "perc", "drum", "noise", "white", "pink", "shak", "ride", "crash", "rim", "tom",
+			"click", "clak", "tink", "cymb", "break", "bell", "top", "cong", "bong", "tamb"].any { |w| n.contains(w) } } } { 3 }
+	{ 0 }
+};
+
+// The group of each lane. An orbit comes out of one output with all its effects, so lanes
+// that share one get the group of the first. Returns (lanes: the groups, routes: orbit ->
+// group, free: the score has no orbits at all, and compile has to add one per group)
+noOrbits = { |lines| lines.any { |l| l.findRegexp("\\.(orbit|o|duckorbit|duck)\\(").notEmpty }.not };
+groupsOf = { |lines, lanes|
+	var orbits = Dictionary.new, free = noOrbits.(lines), all;
+	all = lanes.collect { |x|
+		var text = if(x[\last].isNil) { lines[x[\line]] } { lines.copyRange(x[\line], x[\last]).join("\n") };
+		var name = x[\name], g, orbit, m;
+		if(name == "$") {
+			m = (if(x[\line] > 0) { lines[x[\line] - 1] } { "" }).findRegexp("^ *// *([A-Za-z][A-Za-z0-9]*) *:");
+			if(m.isEmpty) { m = text.findRegexp("[^a-z](s|sound)\\([\"'`][^A-Za-z]*([A-Za-z0-9_]+)"); if(m.notEmpty) { m = [nil, m[2]] } };
+			name = if(m.isEmpty) { "" } { m[1][1] };
+		};
+		g = groupOf.(name);
+		m = text.findRegexp("\\.(orbit|o)\\( *([0-9]+) *\\)");
+		orbit = if(m.isEmpty) { 1 } { m[2][1].asInteger };
+		if(free) { orbit = groupOrbit[g] };
+		if(orbits[orbit].isNil) { orbits[orbit] = g };
+		orbits[orbit]
+	}.asArray;
+	(lanes: all, routes: orbits, free: free)
+};
+
 // What rustel gets. plan: for each lane [plays now, [bar, bar, ...]], the bars where
-// that changes. Returns (lines:, lineOf: the calc's line for each line or nil,
+// that changes. groups: the group of each lane if it needs an orbit for it, else nil. Returns (lines:, lineOf: the calc's line for each line or nil,
 // fix: how much further to the right the calc has the text of that line)
-compile = { |lines, lanes, plan|
+compile = { |lines, lanes, plan, groups|
 	var out = List.new, lineOf = List.new, fix = List.new, starts = Dictionary.new, ends = Dictionary.new;
-	if(plan.every { |p| p[1].isEmpty }) {
+	if(groups.isNil and: { plan.every { |p| p[1].isEmpty } } and: { plan.collect(_[0]).asArray == audible.(lanes) }) {
 		(lines: lines, lineOf: (0 .. lines.size - 1), fix: 0 ! lines.size)
 	} {
-		lanes.do { |x, i| starts[x[\line]] = i; ends[x[\last]] = i };
+		lanes.do { |x, i| starts[x[\line]] = i; if(x[\last].notNil) { ends[x[\last]] = i } };
 		lines.do { |l, n|
 			var i = starts[n], x, p, new, d = 0;
 			if(i.notNil) {
@@ -99,6 +141,7 @@ compile = { |lines, lanes, plan|
 				if(on) { parts.add("t>=" ++ from) };
 				out.add("  .filterWhen(t=>" ++ parts.join("||") ++ ")"); lineOf.add(nil); fix.add(0);
 			};
+			if(i.notNil and: { groups.notNil }) { out.add("  .orbit(" ++ groupOrbit[groups[i]] ++ ")"); lineOf.add(nil); fix.add(0) };
 		};
 		(lines: out.asArray, lineOf: lineOf.asArray, fix: fix.asArray)
 	}
@@ -120,7 +163,105 @@ compile = { |lines, lanes, plan|
 	}
 };
 ~rsLanes = (parseLanes: { |self, lines| parse.(lines) }, whichPlay: { |self, lanes| audible.(lanes) },
-	compileFor: { |self, lines, lanes, plan| compile.(lines, lanes, plan) });
+	groupsFor: { |self, lines, lanes| groupsOf.(lines, lanes) },
+	compileFor: { |self, lines, lanes, plan, groups| compile.(lines, lanes, plan, groups) });
+
+// ---------------------------------------------------------------- songs
+// "// song: A16 B32 C8 loop"           scenes for so many bars each
+// "// move bed lpf: 500 3000 64 at 16" a slider goes from 500 to 3000 in 64 bars, from
+//                                      bar 16 of the song on (without "at": from its start)
+// "// move bed lpf: 500 3000 B"        the same over each scene B
+~rsSong = (
+	// nil: neither in the score; a String: what is wrong; else
+	// (parts: [(name:, on: [lane plays?, ...], at:, bars:)], len:, loop:, moves: [(name:, from:, to:, spans: [[bar, bars]])])
+	parseSong: { |self, lines, n|
+		var words = List.new, scenes = Dictionary.new, moves = List.new, parts = List.new, at = 0, loop = false, bad, song = false;
+		var num = { |x| x.notEmpty and: { x.every { |c| c.isDecDigit or: { "-.".includes(c) } } } and: { x.any(_.isDecDigit) } };
+		lines.do { |l|
+			var m;
+			l = l.toLower;
+			m = l.findRegexp("^ *// *song *:(.*)$");
+			if(m.notEmpty) { song = true; words.addAll(m[1][1].split($ ).reject(_.isEmpty)) };
+			m = l.findRegexp("^ *// *scene +([a-d]) *:(.*)$");
+			if(m.notEmpty) {
+				m = [m[1][1], m[2][1].split($ ).reject(_.isEmpty).collect(_.asInteger)];
+				scenes[m[0]] = (1 .. n).collect { |k| m[1].includes(k) };
+			};
+			m = l.findRegexp("^ *// *move +([^:]+):(.*)$");
+			if(m.notEmpty) { moves.add([m[1][1].stripWhiteSpace, m[2][1].split($ ).reject(_.isEmpty)]) };
+		};
+		words.do { |w, i|
+			var m = w.findRegexp("^([a-d])([0-9]{1,3})$");
+			case
+			{ bad.notNil } { }
+			{ w == "loop" and: { i > 0 } and: { i == (words.size - 1) } } { loop = true }
+			{ m.isEmpty or: { m.notEmpty and: { m[2][1].asInteger == 0 } } } { bad = "song: '" ++ w ++ "' isn't like A16" }
+			{ scenes[m[1][1]].isNil } { bad = "song: no scene " ++ m[1][1].toUpper ++ " yet (Ctrl+K)" }
+			{ parts.add((name: m[1][1].toUpper, on: scenes[m[1][1]], at: at, bars: m[2][1].asInteger)); at = at + m[2][1].asInteger };
+		};
+		if(song and: { bad.isNil } and: { parts.isEmpty }) { bad = "song: no scenes in it" };
+		moves = moves.collect { |x|
+			var a = x[1], spans;
+			case
+			{ a.size >= 3 and: { num.(a[0]) } and: { num.(a[1]) } and: { a[2].every(_.isDecDigit) } and: { a[2].asInteger > 0 }
+				and: { a.size == 3 or: { a.size == 5 and: { a[3] == "at" } and: { a[4].every(_.isDecDigit) } } } } {
+				spans = [[if(a.size == 5) { a[4].asInteger } { 0 }, a[2].asInteger]] }
+			{ a.size == 3 and: { num.(a[0]) } and: { num.(a[1]) } and: { a[2].size == 1 } } {
+				spans = parts.select { |p| p[\name].toLower == a[2] }.collect { |p| [p[\at], p[\bars]] }.asArray;
+				if(spans.isEmpty) { bad = bad ? ("move " ++ x[0] ++ ": no " ++ a[2].toUpper ++ " in the song") } }
+			{ bad = bad ? ("move " ++ x[0] ++ ": not like 500 3000 64") };
+			(name: x[0], from: a[0].asString.asFloat, to: a[1].asString.asFloat, spans: spans)
+		};
+		case { bad.notNil } { bad } { song.not and: { moves.isEmpty } } { nil }
+		{ (parts: parts.asArray, len: at, loop: loop, moves: moves.asArray) }
+	},
+	// the bar after the last one, or nil if it repeats (or has no scenes)
+	endBar: { |self, x, start| if(x[\loop] or: { x[\parts].isEmpty }) { nil } { start + x[\len] } },
+	// The plan (see ~rsPlan) of a song that starts on bar `start`, as of `cycle`. hold: for
+	// each lane true or false if it was switched by hand, else nil. Returns [plan, the bar
+	// until which it's good (a song that repeats), or nil]
+	planSong: { |self, x, start, cycle, hold|
+		var marks = List.new, n = x[\len], end = self[\endBar].(self, x, start), first = 0, last = 0;
+		if(end.isNil) { first = max(0, ((cycle - start) / n).floor.asInteger); last = first + (128 / n).ceil.asInteger };
+		(first .. last).do { |pass| x[\parts].do { |p| marks.add([start + (pass * n) + p[\at], p[\on]]) } };
+		if(end.notNil) { marks.add([end, false ! x[\parts][0][\on].size]) };
+		[x[\parts][0][\on].collect { |no, i|
+			var on = marks[0][1][i], at = List.new, was;
+			if(hold[i].notNil) { [hold[i], if(hold[i] and: { end.notNil }) { [end] } { [] }] } {
+				marks.do { |m| if(m[0] <= cycle) { on = m[1][i] } };
+				was = on;
+				marks.do { |m| if(m[0] > cycle and: { m[1][i] != was }) { at.add(m[0]); was = m[1][i] } };
+				[on, at.asArray]
+			}
+		}, if(end.isNil) { start + ((last + 1) * n) }]
+	},
+	// the old plan until `bar`, then the new one
+	joinPlans: { |self, old, new, cycle, bar|
+		var stateAt = { |p, t| if(p[1].count { |b| b <= t }.odd) { p[0].not } { p[0] } };
+		old.collect { |o, i|
+			var now = stateAt.(o, cycle), at = o[1].select { |b| b > cycle and: { b < bar } };
+			var before = if(at.size.odd) { now.not } { now };
+			if(before != stateAt.(new[i], bar)) { at = at ++ [bar] };
+			[now, at ++ new[i][1].select { |b| b > bar }]
+		}
+	},
+	// which part plays: [its number, the part, pass], or nil
+	partAt: { |self, x, start, cycle|
+		var t = cycle - start, pass = 0, i;
+		if(x[\parts].isEmpty or: { t < 0 } or: { x[\loop].not and: { t >= x[\len] } }) { nil } {
+			pass = (t / x[\len]).floor.asInteger; t = t - (pass * x[\len]);
+			i = x[\parts].detectIndex { |p| t < (p[\at] + p[\bars]) };
+			[i, x[\parts][i], pass]
+		}
+	},
+	// where a move is, t bars after the start. Filters move in octaves, the rest evenly
+	moveAt: { |self, x, move, t|
+		var span = move[\spans].select { |s| s[0] <= t }.last, pos = 0, a = move[\from], b = move[\to];
+		if(x[\loop] and: { t >= 0 }) { t = t % x[\len]; span = move[\spans].select { |s| s[0] <= t }.last };
+		if(span.notNil) { pos = ((t - span[0]) / span[1]).clip(0, 1) };
+		if(move[\name].contains("pf") and: { a > 0 } and: { b > 0 }) { a * ((b / a) ** pos) } { a + ((b - a) * pos) }
+	}
+);
 
 // ---------------------------------------------------------------- versions
 // hist: the versions of one score, oldest first. live: the last one was made by

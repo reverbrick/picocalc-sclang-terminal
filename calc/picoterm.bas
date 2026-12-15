@@ -3,7 +3,7 @@
 ' mainboard USB-C (CH340 -> COM1 GP0/GP1); see PROTOCOL.md for framing.
 OPTION EXPLICIT
 OPTION DEFAULT INTEGER
-CONST VER$ = "0.14.0"
+CONST VER$ = "0.15.0"
 ' 1 = like an amber monitor, 0 = colours
 CONST AMBER = 1
 CONST COLS = 40, FH = 12
@@ -1014,7 +1014,7 @@ SUB SceneKey(n)
     ENDIF
   NEXT
   AddOut MID$(a$, 4, 7), C_RES
-  IF LIVE THEN SendScore "live"
+  IF LIVE THEN SendScore "scene"
 END SUB
 
 ' the line that starts with a$, -1 if none
@@ -1171,7 +1171,7 @@ SUB FirePara
 END SUB
 
 ' k$ = "play", "live" (a change made while it plays: mutes wait for the bar) or
-' "hold" (at once)
+' "hold" (at once) or "scene" (like live, and it ends a song)
 SUB SendScore(k$)
   LOCAL j
   LPEND = 0

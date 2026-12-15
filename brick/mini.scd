@@ -45,7 +45,7 @@ var bankBuf, scanSamples, loadBanks, wordsOf;
 // bc_picoterm (a BrickCollider patch) mixes the tracks and shows their knobs on the
 // Brick. While it's loaded, group g plays to audio bus 1000 + 2g and reads its knobs
 // from control buses 16000 + 4g; otherwise tracks play straight to the output.
-var groupOf = (bass: 1, lead: 2, pad: 3, pluck: 4, bell: 5), routeKeys, patchFile = "/tmp/brickcollider/patch";
+var groupOf = (bass: 1, lead: 2, pad: 3, pluck: 4, bell: 5), routeKeys, patchFile = "/tmp/brickcollider/patch", minisPath = "/tmp/picoterm/minis";
 var isTrack, isMiniLine, err, parseLine, playTrack, defs;
 
 // ---------------------------------------------------------------- sounds
@@ -239,7 +239,7 @@ scanSamples.().postln;
 
 // ---------------------------------------------------------------- bc_picoterm routing
 if(~ptmBusesReserved.isNil) {
-	s.audioBusAllocator.reserve(1000, 12, false);
+	s.audioBusAllocator.reserve(1000, 20, false);   // 1012 to 1019: rustel.scd's groups
 	s.controlBusAllocator.reserve(16000, 32, false);
 	~ptmBusesReserved = true;
 };
@@ -254,6 +254,12 @@ SkipJack.stop(\ptmRoute);
 SkipJack({
 	~ptmRouted = File.exists(patchFile) and: { File.readAllString(patchFile).stripWhiteSpace == "bc_picoterm" };
 	if(s.serverRunning) { s.sendMsg("/c_set", 16024, ~ptmClock.tempo.reciprocal) };
+	// BrickCollider hides this mixer's pages while a score is open and no track plays
+	if(~ptmTracks.keys.any { |n| Pdef(("pt_" ++ n).asSymbol).isPlaying }) {
+		if(File.exists(minisPath).not) { File.use(minisPath, "w", { |f| f.write("1\n") }) };
+	} {
+		if(File.exists(minisPath)) { File.delete(minisPath) };
+	};
 }, 1, name: \ptmRoute);
 
 // ---------------------------------------------------------------- state
