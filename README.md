@@ -377,9 +377,10 @@ flash drive, and optionally `OPTION AUTORUN ON` to start it at power-on.
 | Esc | Clear the input |
 | Ctrl+C | Quit picoterm and go back to the MMBasic prompt |
 
-Hold Ctrl for a third of a second before the other key. The keyboard's firmware
-reports a key as held after 0.3 s, and MMBasic counts Ctrl only from then; before
-that, Ctrl+S types an `s`. The Shift+F keys have no such delay.
+With the PicoCalc's official keyboard firmware (checked in the 1.7 source), hold
+Ctrl for a third of a second before the other key. That firmware reports a key as
+held only after 0.3 s, and MMBasic counts Ctrl from then, so a quick Ctrl+S types
+an `s`. The Shift+F keys have no such delay.
 
 Ctrl+Enter can't be the send key: the PicoCalc keyboard sends it as a plain
 Enter (13).
