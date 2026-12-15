@@ -143,6 +143,8 @@ screen, with the last output lines below it.
 | Esc | leave the piece view (asks once if unsaved) |
 | F3, F4 | stop-all, hush |
 
+Every combination is listed under [All key combinations](#all-key-combinations).
+
 The screen is amber, like an old monochrome monitor: scenes are brighter,
 comments and muted (`_`) lines darker, and errors inverse. For colours, set
 `AMBER = 0` at the top of `calc/picoterm.bas` and upload it.
@@ -180,6 +182,7 @@ top), in pieces, in scores and on the input line:
 |---|---|
 | Left, Right | one step down or up |
 | Down, Up | a big step down or up |
+| Ctrl+arrows | ten of those steps (patched keyboard firmware) |
 | Tab | next number |
 | a digit | type a new number over it |
 | Esc, Enter | done (on the one-line input, Enter also sends) |
@@ -210,6 +213,9 @@ computer with rustel.
 | F4 hush | stop, letting the tail ring out |
 | F3 stop | stop now |
 
+More, such as muting lanes by number, is listed under
+[All key combinations](#all-key-combinations).
+
 - The parts of the score that sound light up, as in rustel Studio. When you
   change the text the lights stop until you play it again.
 - Functions, strings, numbers, lane names and comments each have their own shade.
@@ -220,7 +226,18 @@ computer with rustel.
   opened, because saving it would cut it short.
 - Mute and solo are Strudel's own marks, written into the score: `_bass:` is
   muted, and while any lane is marked `Sbass:` only such lanes play. While a
-  score plays they take effect at once.
+  score plays, lanes start and stop on the next bar (the one after, if it is less
+  than 0.7 s away). The hold keys work at once.
+- **Scenes.** Four sets of lanes, A to D, for switching on the bar. They are kept
+  in the score as comments, `// scene A: 1 2 5`, with the lanes counted from the top:
+  if you add or remove a lane, store them again.
+- **Versions.** The Brick keeps a copy each time you play or save a score, in
+  `/mnt/SDCARD/picoterm/history/NAME` (the last 50; changes made while it plays
+  count as one). Going back or forward keeps what is on the screen too, and if the
+  score is playing, the other version takes over. Ctrl+S makes it the saved one.
+- **A new lane.** In a score from `gen`, Ctrl+D replaces the lane around the cursor
+  by a new one that fits the others as they are now. Its sliders and its mute stay.
+  The kick and the snare keep their steps and get another sound.
 - **Sliders on the Brick.** Each `slider(value, min, max, step)` of the playing
   score, such as `.lpf(slider(800, 100, 4000, 10))`, gets a cell on
   BrickCollider's SCORE page, named after its lane and what it controls. A move
@@ -377,15 +394,68 @@ flash drive, and optionally `OPTION AUTORUN ON` to start it at power-on.
 | Esc | Clear the input |
 | Ctrl+C | Quit picoterm and go back to the MMBasic prompt |
 
-With the PicoCalc's official keyboard firmware (checked in the 1.7 source), hold
-Ctrl for a third of a second before the other key. That firmware reports a key as
-held only after 0.3 s, and MMBasic counts Ctrl from then, so a quick Ctrl+S types
-an `s`. The Shift+F keys have no such delay.
+The input line also has the word and line jumps below, and Ctrl+Enter sends.
 
-Ctrl+Enter can't be the send key: the PicoCalc keyboard sends it as a plain
-Enter (13).
+### All key combinations
+
+Keys marked ¹ need the patched keyboard firmware 1.F (see below).
+
+| Key | Where | Does |
+|---|---|---|
+| Ctrl+Enter ¹ | piece, score | play all, like F5 |
+| Ctrl+Enter ¹ | input line | send the whole input, like F2 |
+| Shift+F1, Ctrl+S | piece, score | save |
+| Shift+F2, Ctrl+G | score | generate a new score in the same style |
+| Shift+F3, Ctrl+L | score | generate a variation of this one |
+| Shift+F4, Ctrl+B | score | back to the generated score before |
+| Shift+F5, Ctrl+U | score | mute or unmute the lane around the cursor |
+| Ctrl+O | score | solo that lane, or take the solo off |
+| Alt+1 to 9 ¹ | score | mute or unmute lane 1 to 9, counted from the top |
+| Alt+Shift+1 to 9 ¹ | score | solo lane 1 to 9, or take the solo off |
+| Ctrl+1 to 9, held ¹ | score | mute the lane until you let go; a muted lane plays instead |
+| Ctrl+Q, W, E, R | score | play scene A, B, C, D |
+| Ctrl+K, then one of those | score | store which lanes play now as that scene |
+| Ctrl+D | score from `gen` | write the lane around the cursor anew |
+| Ctrl+P, Ctrl+N | score | the version played before, or after, this one |
+| Ctrl+Z | everywhere | undo (up to 30 steps) |
+| Ctrl+Up, Ctrl+Down ¹ | score | to the lane above or below |
+| Ctrl+Up, Ctrl+Down ¹ | other pieces | to the paragraph above or below |
+| Ctrl+Left, Ctrl+Right ¹ | everywhere | to the previous or next word |
+| Shift+Left, Shift+Right ¹ | everywhere | to the start or end of the line |
+| Shift+Tab, Shift+Del | everywhere | the same (Home, End) |
+| Shift+Up, Shift+Down | everywhere | PgUp, PgDn |
+| Ctrl+Left, Ctrl+Right ¹ | number selected | ten steps down or up |
+| Ctrl+Down, Ctrl+Up ¹ | number selected | ten big steps down or up |
+| Ctrl+C | everywhere | quit picoterm |
+
+The keyboard itself handles these, in any program:
+
+| Key | Does |
+|---|---|
+| Alt+, and Alt+. | screen darker, brighter |
+| Alt+Space | next brightness of the keyboard light |
+| Alt+B | battery level: the LED blinks once (under 33%), twice (under 66%) or three times |
+
+A hold key takes effect about 0.4 s after you press it or let go, because the
+whole score is sent again. Undo can't be undone; Ctrl+P may still have the text.
+
+### Keyboard firmware
+
+The keys marked ¹ come from a patched version (1.F) of the PicoCalc's keyboard
+firmware. The official firmware doesn't send them. [keyboard/](keyboard/README.md)
+says what was changed; the patch itself isn't in this repo.
+Everything else works with both.
+
+With the official firmware (checked in the 1.7 source), hold Ctrl for a third of
+a second before the other key. It reports a key as held only after 0.3 s, and
+MMBasic counts Ctrl from then, so a quick Ctrl+S types an `s`. The Shift+F keys
+have no such delay.
 
 ## Screen
+
+The status bar shows the calc's battery on the right: `+` while it charges, `LOW`
+from 15% down, and `no host` if the Brick or PC doesn't answer. It's read once a
+minute, when no key was pressed for 5 seconds.
 
 40 × 26 characters (8 × 12 font, 320 × 320). Row 0 is the status bar (mode,
 scrollback, host state). Rows 1–18 are output, row 19 shows key hints, and

@@ -265,6 +265,10 @@ upload = { |path, run = true|
 	light: { |bytes| if(up) { lights = bytes } },
 	// a slider of the score moved: put its new value into the text (calc 0.8)
 	slider: { |nth, old, new| queue.add("V" ++ nth ++ " " ++ old ++ " " ++ new) },
+	// what was just opened isn't in its file (calc 0.14)
+	unsaved: { queue.add("M") },
+	// put these lines in place of n lines of the score, from line j on (calc 0.14)
+	lane: { |j, n, lines| queue.add("R" ++ [j, n, lines.size].join(" ")); lines.do { |l| queue.add("I" ++ clean.(l).keep(200)) } },
 	// nothing waits to be sent to the calc
 	idle: { up and: { awaiting.not } and: { queue.isEmpty } },
 	isUp: { up },
@@ -283,7 +287,7 @@ s.doWhenBooted({
 	if(\Pmini.asClass.notNil and: { File.exists(mini) }) { try { mini.load } { |e| e.reportError }; s.sync } {
 		"[picoterm] mini off: Pmini not installed".postln };
 	// Strudel scores, if rustel is installed (see rustel.scd)
-	if(File.exists(rustel) and: { File.exists("/mnt/SDCARD/rustel/rustel") }) { try { rustel.load } { |e| e.reportError } };
+	if(File.exists(rustel) and: { File.exists("/mnt/SDCARD/rustel/rustel") }) { try { ("/mnt/SDCARD/picoterm/lanes.scd").load; rustel.load } { |e| e.reportError } };
 	// the score generator (see gen.scd); it needs rustel.scd
 	if(~rsShow.notNil and: { File.exists(gen) }) { try { gen.load } { |e| e.reportError } };
 	startBridge.();

@@ -3,7 +3,7 @@
 ' mainboard USB-C (CH340 -> COM1 GP0/GP1); see PROTOCOL.md for framing.
 OPTION EXPLICIT
 OPTION DEFAULT INTEGER
-CONST VER$ = "0.12.1"
+CONST VER$ = "0.14.0"
 ' 1 = like an amber monitor, 0 = colours
 CONST AMBER = 1
 CONST COLS = 40, FH = 12
@@ -14,6 +14,10 @@ CONST K_HOME = 134, K_END = 135, K_PGUP = 136, K_PGDN = 137
 CONST K_F1 = 145, K_F2 = 146, K_F3 = 147, K_F4 = 148, K_F5 = 149
 ' Shift+F1 to F5. MMBasic only sees Ctrl 0.3 s after it's pressed, Shift at once
 CONST K_F6 = 150, K_F7 = 151, K_F8 = 152, K_F9 = 153, K_F10 = 154
+' combinations, only with our keyboard firmware (1.F). K_P... come before a digit:
+' mute and solo lane n, hold key n pressed and released, Shift+Left (1), Right (2)
+CONST K_CENT = 155, K_CLT = 156, K_CRT = 157, K_CUP = 158, K_CDN = 159, K_ALT = 139
+CONST K_PMUTE = 138, K_PSOLO = 140, K_PDOWN = 141, K_PUP = 142, K_PSHIFT = 143
 CONST RS = 30, US = 31
 CONST CMD_STOP$ = "CmdPeriod.run;"
 CONST CMD_HUSH$ = "hush"
@@ -63,6 +67,20 @@ DIM TR$(TMX - 1) LENGTH 250
 ' IALL = draw every row
 DIM RW$(TMX - 1) LENGTH 122
 DIM CROW = 0, IALL = 1
+' PFX: first half of a combination; HELD(n) = 1 while a hold key mutes lane n
+' (2 if the lane had the solo mark, 3 if it was muted),
+' HPM: PMOD to go back to when the last one is let go
+DIM PFX = 0, HELD(9), HPM = 0
+' Ctrl+K was pressed: the next scene key stores
+DIM SCK = 0
+' undo: record n says that UM(n) lines at UJ(n) stand where UK(n) lines were, kept
+' in UL$() from slot UP(n), and what kind of change it was (see UndoMark)
+CONST UMX = 30, USL = 80
+DIM UL$(USL - 1) LENGTH LW
+DIM UJ(UMX - 1), UM(UMX - 1), UK(UMX - 1), UP(UMX - 1), UG(UMX - 1), UX(UMX - 1), UY(UMX - 1)
+DIM UCNT = 0, UTOP = 0, UUSED = 0, USLOT = 0, UTM = 0
+' lines of a new lane still to come
+DIM RJ = 0, RM = 0, RN = 0
 CONST WORDC$ = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_$"
 ' history
 DIM H$(HMAX - 1) LENGTH 255
@@ -71,6 +89,8 @@ DIM HCNT = 0, HPOS = 0
 DIM FR$ LENGTH 255
 DIM INFR = 0, LASTIN = 0, LASTHB = -10000, HOSTT = -100000, SDIRTY = 1
 DIM HOST$ = "--"
+' the calc's battery in percent (-1: not known), and whether it charges
+DIM BAT = -1, CHRG = 0, BATT = -100000, LASTKEY = -100000
 DIM k$, i, quit = 0
 ' number mode: NS, NN = start and length of the selected number on line CL
 DIM NUMM = 0, NS = 0, NN = 0, NDEC = 0
@@ -113,8 +133,9 @@ DO
     IF HN > 0 THEN ExpireLights
     IF SDIRTY THEN DrawStatus
     IF LPEND THEN
-      IF TIMER - LT1 > 250 OR TIMER - LT0 > 700 THEN SendScore
+      IF TIMER - LT1 > 250 OR TIMER - LT0 > 700 THEN SendScore "live"
     ENDIF
+    IF TIMER - BATT > 60000 AND TIMER - LASTKEY > 5000 THEN ReadBat
     IF TIMER - LASTHB > 2000 THEN SendHello
     IF HOST$ <> "--" AND TIMER - HOSTT > 5000 THEN HOST$ = "--" : SDIRTY = 1
   ENDIF
@@ -187,10 +208,36 @@ SUB HandleFrame(f$)
       IF HLOK THEN AddLights p$
     CASE "V"
       SetSlider p$
+    CASE "R"
+      ' a new lane: R line old-count new-count, then one I frame per line
+      RN = 0
+      IF IsScore() THEN
+        RJ = VAL(FIELD$(p$, 1, " ")) : RM = VAL(FIELD$(p$, 2, " "))
+        RN = VAL(FIELD$(p$, 3, " "))
+        IF LCNT < RJ + RM OR LCNT + RN - RM > LMAX THEN
+          RN = 0
+        ELSE
+          IF NUMM THEN NumOff
+          UndoMark RJ, RM, RN, 5
+          Resize RJ, RM, RN
+          CL = RJ : CC = 0
+        ENDIF
+      ENDIF
+    CASE "I"
+      IF RN > 0 THEN
+        L$(RJ) = LEFT$(p$, LW - 4) : RJ = RJ + 1 : RN = RN - 1 : IDIRTY = 2
+        IF RN = 0 THEN
+          Touched
+          IF LIVE THEN SendScore "play"
+        ENDIF
+      ENDIF
+    CASE "M"
+      ' what was just opened isn't in the file
+      IF PIECE THEN PMOD = 1 : SDIRTY = 1
     CASE "A"
       ' lines added to the open piece (keep)
       IF PIECE AND LCNT < LMAX THEN
-        L$(LCNT) = LEFT$(p$, LW - 4) : LCNT = LCNT + 1 : IDIRTY = 2
+        L$(LCNT) = LEFT$(p$, LW - 4) : LCNT = LCNT + 1 : IDIRTY = 2 : HPM = 1
         IF PMOD = 0 THEN PMOD = 1 : SDIRTY = 1
       ENDIF
   END SELECT
@@ -215,6 +262,14 @@ END FUNCTION
 
 ' ---------------------------------------------------------------- keys
 SUB HandleKey(c)
+  LOCAL f
+  LASTKEY = TIMER
+  IF c = K_PMUTE OR (c >= K_PSOLO AND c <= K_PSHIFT) THEN PFX = c : EXIT SUB
+  IF PFX THEN
+    f = PFX : PFX = 0
+    IF c >= 49 AND c <= 57 THEN Combo f, c - 48 : EXIT SUB
+  ENDIF
+  IF c = K_ALT THEN EXIT SUB
   IF c = 9 OR NUMM THEN
     IF NumKey(c) THEN EXIT SUB
   ENDIF
@@ -269,6 +324,14 @@ SUB HandleKey(c)
     CASE K_PGDN
       SCRB = MAX(0, SCRB - (OROWS - 2))
       ODIRTY = 1 : ODT = TIMER : SDIRTY = 1
+    CASE 26
+      Undo
+    CASE K_CENT
+      SendBuffer
+    CASE K_CLT
+      WordJump -1
+    CASE K_CRT
+      WordJump 1
     CASE K_F1
       BLOCKMODE = 1 - BLOCKMODE : SDIRTY = 1 : IDIRTY = 2
     CASE K_F2
@@ -284,8 +347,153 @@ SUB HandleKey(c)
   END SELECT
 END SUB
 
+' f = K_P..., d = 1 to 9
+SUB Combo(f, d)
+  LOCAL j, m, a$
+  IF f = K_PSHIFT THEN
+    IF NUMM THEN NumOff
+    IF d = 1 THEN CC = 0 ELSE CC = LEN(L$(CL))
+    IDIRTY = MAX(IDIRTY, 1)
+    EXIT SUB
+  ENDIF
+  IF IsScore() = 0 THEN EXIT SUB
+  IF f = K_PUP THEN
+    IF HELD(d) = 0 THEN EXIT SUB
+    a$ = ""
+    IF HELD(d) = 2 THEN a$ = "S"
+    IF HELD(d) = 3 THEN a$ = "_"
+    HELD(d) = 0
+  ENDIF
+  j = LaneN(d)
+  IF j < 0 THEN
+    IF f <> K_PUP THEN AddOut "no lane " + STR$(d), C_WARN
+    EXIT SUB
+  ENDIF
+  SELECT CASE f
+    CASE K_PMUTE
+      MarkAt j, "_"
+    CASE K_PSOLO
+      MarkAt j, "S"
+    CASE K_PDOWN
+      ' an already muted lane plays while the key is down
+      IF HELD(d) THEN EXIT SUB
+      m = HPM
+      IF HeldAny() = 0 THEN m = PMOD
+      HELD(d) = 1
+      IF LaneMark$(j) = "S" THEN HELD(d) = 2
+      IF LaneMark$(j) = "_" THEN HELD(d) = 3
+      IF HELD(d) = 3 THEN SetMark j, "", 0 ELSE SetMark j, "_", 0
+      HPM = m
+      IF LIVE THEN SendScore "hold"
+    CASE K_PUP
+      m = HPM
+      SetMark j, a$, 0
+      HPM = m
+      IF HeldAny() = 0 AND HPM = 0 THEN PMOD = 0 : SDIRTY = 1
+      IF LIVE THEN SendScore "hold"
+  END SELECT
+END SUB
+
+' the mark of the lane that starts on line j: "_", "S" or none
+FUNCTION LaneMark$(j)
+  LOCAL c
+  DO WHILE MID$(L$(j), c + 1, 1) = " "
+    c = c + 1
+  LOOP
+  IF LaneLabel(j, c) > 1 THEN LaneMark$ = MID$(L$(j), c + 1, 1)
+  IF LaneMark$ <> "_" AND LaneMark$ <> "S" THEN LaneMark$ = ""
+END FUNCTION
+
+FUNCTION HeldAny()
+  LOCAL n
+  HeldAny = 0
+  FOR n = 1 TO 9
+    IF HELD(n) THEN HeldAny = 1
+  NEXT
+END FUNCTION
+
+' the line of the n-th lane, -1 if there is none
+FUNCTION LaneN(n)
+  LOCAL j, c, k
+  LaneN = -1
+  FOR j = 0 TO LCNT - 1
+    c = 0
+    DO WHILE MID$(L$(j), c + 1, 1) = " "
+      c = c + 1
+    LOOP
+    IF LaneLabel(j, c) > 0 THEN
+      k = k + 1
+      IF k = n THEN LaneN = j : EXIT FUNCTION
+    ENDIF
+  NEXT
+END FUNCTION
+
+' to the start of the next or previous word
+SUB WordJump(d)
+  LOCAL p
+  IF d > 0 THEN
+    IF CC >= LEN(L$(CL)) THEN
+      IF CL < LCNT - 1 THEN CL = CL + 1 : CC = 0 : IDIRTY = 2
+      EXIT SUB
+    ENDIF
+    p = CC + 1
+    DO WHILE p <= LEN(L$(CL))
+      IF IsWord(CL, p) = 0 THEN EXIT DO
+      p = p + 1
+    LOOP
+    DO WHILE p <= LEN(L$(CL))
+      IF IsWord(CL, p) THEN EXIT DO
+      p = p + 1
+    LOOP
+    CC = p - 1
+  ELSE
+    IF CC = 0 THEN
+      IF CL > 0 THEN CL = CL - 1 : CC = LEN(L$(CL)) : IDIRTY = 2
+      EXIT SUB
+    ENDIF
+    p = CC
+    DO WHILE p > 0
+      IF IsWord(CL, p) THEN EXIT DO
+      p = p - 1
+    LOOP
+    DO WHILE p > 0
+      IF IsWord(CL, p) = 0 THEN EXIT DO
+      p = p - 1
+    LOOP
+    CC = p
+  ENDIF
+  IDIRTY = MAX(IDIRTY, 1)
+END SUB
+
+FUNCTION IsWord(j, p)
+  IsWord = 0
+  IF INSTR(WORDC$, MID$(L$(j), p, 1)) > 0 THEN IsWord = 1
+END FUNCTION
+
+' to the lane above or below; in other pieces, to the next paragraph
+SUB LaneJump(d)
+  LOCAL j, c
+  j = CL + d
+  DO WHILE j >= 0 AND j < LCNT
+    IF IsScore() THEN
+      c = 0
+      DO WHILE MID$(L$(j), c + 1, 1) = " "
+        c = c + 1
+      LOOP
+      IF LaneLabel(j, c) > 0 THEN EXIT DO
+    ELSEIF L$(j) <> "" THEN
+      IF j = 0 THEN EXIT DO
+      IF L$(j - 1) = "" THEN EXIT DO
+    ENDIF
+    j = j + d
+  LOOP
+  IF j < 0 OR j >= LCNT THEN EXIT SUB
+  CL = j : CC = 0 : IDIRTY = 2
+END SUB
+
 SUB InsText(t$)
   IF LEN(L$(CL)) + LEN(t$) > LW - 4 THEN EXIT SUB
+  UndoMark CL, 1, 1, 1
   L$(CL) = LEFT$(L$(CL), CC) + t$ + MID$(L$(CL), CC + 1)
   CC = CC + LEN(t$)
   IDIRTY = MAX(IDIRTY, 1)
@@ -294,10 +502,12 @@ END SUB
 SUB BackSpace
   LOCAL j
   IF CC > 0 THEN
+    UndoMark CL, 1, 1, 2
     L$(CL) = LEFT$(L$(CL), CC - 1) + MID$(L$(CL), CC + 1)
     CC = CC - 1 : IDIRTY = MAX(IDIRTY, 1)
   ELSEIF CL > 0 THEN
     IF LEN(L$(CL - 1)) + LEN(L$(CL)) > LW - 4 THEN EXIT SUB
+    UndoMark CL - 1, 2, 1, 8
     CC = LEN(L$(CL - 1))
     L$(CL - 1) = L$(CL - 1) + L$(CL)
     FOR j = CL TO LCNT - 2 : L$(j) = L$(j + 1) : NEXT
@@ -308,6 +518,7 @@ END SUB
 
 SUB DelFwd
   IF CC < LEN(L$(CL)) THEN
+    UndoMark CL, 1, 1, 3
     L$(CL) = LEFT$(L$(CL), CC) + MID$(L$(CL), CC + 2)
     IDIRTY = MAX(IDIRTY, 1)
   ELSEIF CL < LCNT - 1 THEN
@@ -318,6 +529,7 @@ END SUB
 SUB SplitLine
   LOCAL j, ind
   IF LCNT >= LMAX THEN EXIT SUB
+  UndoMark CL, 1, 2, 8
   FOR j = LCNT - 1 TO CL + 1 STEP -1 : L$(j + 1) = L$(j) : NEXT
   ' keep the indentation of the line being split
   ind = 0
@@ -333,7 +545,8 @@ SUB ClearInput
   LOCAL j
   FOR j = 0 TO LCNT - 1 : L$(j) = "" : NEXT
   LCNT = 1 : CL = 0 : CC = 0 : ITOPL = 0 : HPOS = HCNT : IDIRTY = 2
-  LIVE = 0 : LPEND = 0 : HLOK = 0 : HN = 0 : IALL = 1
+  LIVE = 0 : LPEND = 0 : HLOK = 0 : HN = 0 : IALL = 1 : UCNT = 0 : UUSED = 0 : RN = 0 : SCK = 0
+  FOR j = 1 TO 9 : HELD(j) = 0 : NEXT
   IF NUMM THEN NumOff
 END SUB
 
@@ -412,6 +625,14 @@ FUNCTION NumKey(c)
       ChangeNum -1, 1
     CASE K_UP
       ChangeNum 1, 1
+    CASE K_CLT
+      ChangeNum -10, 0
+    CASE K_CRT
+      ChangeNum 10, 0
+    CASE K_CDN
+      ChangeNum -10, 1
+    CASE K_CUP
+      ChangeNum 10, 1
     CASE 27
       NumOff
     CASE 13
@@ -420,9 +641,10 @@ FUNCTION NumKey(c)
       IF BLOCKMODE = 0 THEN NumKey = 0
     CASE 48 TO 57
       ' typing a digit replaces the number
+      UndoMark CL, 1, 1, 1
       L$(CL) = LEFT$(L$(CL), NS) + MID$(L$(CL), NS + NN + 1)
       CC = NS : NumOff : NumKey = 0
-    CASE K_F1 TO K_F6, K_F10, 15, 19, 21
+    CASE K_F1 TO K_F6, K_F10, K_CENT, 15, 19, 21
       NumKey = 0
     CASE ELSE
       NumOff : NumKey = 0
@@ -543,6 +765,7 @@ SUB ChangeNum(d, big)
   ENDIF
   IF v < 0 THEN t$ = "-" + t$
   IF LEN(L$(CL)) - NN + LEN(t$) > LW - 4 THEN EXIT SUB
+  UndoMark CL, 1, 1, 4
   L$(CL) = LEFT$(L$(CL), NS) + t$ + MID$(L$(CL), NS + NN + 1)
   NN = LEN(t$) : CC = NS + NN : IDIRTY = MAX(IDIRTY, 1)
   IF PIECE THEN Touched
@@ -558,19 +781,40 @@ FUNCTION PieceKey(c)
   PieceKey = 1
   IF c <> 27 THEN PESC = 0
   IF c <> PGEN THEN PGEN = 0
+  IF c <> 17 AND c <> 23 AND c <> 5 AND c <> 18 THEN SCK = 0
   SELECT CASE c
     CASE K_F1
       FireLines CL, CL
     CASE K_F2
       FirePara
-    CASE K_F5
+    CASE K_F5, K_CENT
       FireAll
+    CASE K_CUP
+      LaneJump -1
+    CASE K_CDN
+      LaneJump 1
     CASE 19, K_F6
       SavePiece
     CASE 21, K_F10
       MarkLane "_"
     CASE 15
       MarkLane "S"
+    CASE 4
+      AskBrick "dice", STR$(CL)
+    CASE 16
+      AskBrick "hist", "back"
+    CASE 14
+      AskBrick "hist", "next"
+    CASE 11
+      IF IsScore() THEN SCK = 1 : AddOut "store: Ctrl+Q W E R = scene A B C D", C_WARN
+    CASE 17
+      SceneKey 1
+    CASE 23
+      SceneKey 2
+    CASE 5
+      SceneKey 3
+    CASE 18
+      SceneKey 4
     CASE 7, K_F7
       AskGen c, "gen same"
     CASE 12, K_F8
@@ -612,7 +856,7 @@ SUB AskGen(c, g$)
 END SUB
 
 SUB Touched
-  HLOK = 0
+  HLOK = 0 : HPM = 1
   IF HN > 0 THEN HN = 0 : IDIRTY = 2 : IALL = 1
   IF PMOD = 0 THEN PMOD = 1 : SDIRTY = 1
 END SUB
@@ -643,6 +887,7 @@ SUB SetSlider(a$)
   IF MID$(L$(j), c + 1, LEN(old$)) <> old$ THEN EXIT SUB
   d = LEN(b$) - LEN(old$)
   IF LEN(L$(j)) + d > LW - 4 THEN EXIT SUB
+  UndoMark j, 1, 1, 6
   L$(j) = LEFT$(L$(j), c) + b$ + MID$(L$(j), c + LEN(old$) + 1)
   IF j = CL THEN
     IF NUMM AND NS = c THEN
@@ -655,6 +900,7 @@ SUB SetSlider(a$)
   FOR m = 0 TO HN - 1
     IF HL(m) = j AND HC(m) > c THEN HC(m) = HC(m) + d
   NEXT
+  HPM = 1
   IF PMOD = 0 THEN PMOD = 1 : SDIRTY = 1
   IF IDIRTY = 0 AND j >= ITOPL AND j < ITOPL + IROWS THEN
     DrawRow j
@@ -682,7 +928,7 @@ END FUNCTION
 ' Strudel's own marks: _ before a lane's label mutes it, S plays only the lanes
 ' that have one. Puts the mark on the lane around the cursor, or takes it off.
 SUB MarkLane(m$)
-  LOCAL j, c, n, a$, b$
+  LOCAL j, c, n
   IF IsScore() = 0 THEN EXIT SUB
   j = CL
   DO
@@ -694,18 +940,173 @@ SUB MarkLane(m$)
     IF n > 0 OR j = 0 THEN EXIT DO
     j = j - 1
   LOOP
-  IF n = 0 THEN AddOut "no lane here ($: or name:)", C_WARN : EXIT SUB
-  a$ = MID$(L$(j), c + 1, n)
-  b$ = ""
-  IF n > 1 THEN b$ = LEFT$(a$, 1)
-  IF b$ = "_" OR b$ = "S" THEN a$ = MID$(a$, 2) ELSE b$ = ""
-  IF b$ <> m$ THEN a$ = m$ + a$
-  IF LEN(L$(j)) + LEN(a$) - n > LW - 4 THEN EXIT SUB
-  L$(j) = LEFT$(L$(j), c) + a$ + MID$(L$(j), c + n + 1)
-  IF j = CL AND CC > c THEN CC = MAX(c, CC + LEN(a$) - n)
+  IF n = 0 THEN AddOut "no lane here ($: or name:)", C_WARN ELSE MarkAt j, m$
+END SUB
+
+' the same for the lane that starts on line j
+SUB MarkAt(j, m$)
+  IF LaneMark$(j) = m$ THEN SetMark j, "", 5 ELSE SetMark j, m$, 5
+  IF LIVE THEN SendScore "live"
+END SUB
+
+' give the lane on line j the mark "_", "S" or none; g: see UndoMark, 0 = no undo
+SUB SetMark(j, m$, g)
+  LOCAL c, n, d, o$
+  o$ = LaneMark$(j)
+  IF o$ = m$ THEN EXIT SUB
+  DO WHILE MID$(L$(j), c + 1, 1) = " "
+    c = c + 1
+  LOOP
+  d = LEN(m$) - LEN(o$)
+  IF LEN(L$(j)) + d > LW - 4 THEN EXIT SUB
+  IF g THEN UndoMark j, 1, 1, g
+  L$(j) = LEFT$(L$(j), c) + m$ + MID$(L$(j), c + LEN(o$) + 1)
+  IF j = CL AND CC > c THEN
+    CC = MAX(c, CC + d)
+    IF NUMM THEN NS = NS + d
+  ENDIF
   IDIRTY = 2
   Touched
-  IF LIVE THEN SendScore
+END SUB
+
+' ---------------------------------------------------------------- scenes
+' Which lanes play, kept in the score as "// scene A: 1 2 5".
+SUB SceneKey(n)
+  LOCAL a$, b$, w$, j, k, g, solo
+  IF IsScore() = 0 THEN SCK = 0 : EXIT SUB
+  a$ = "// scene " + CHR$(64 + n) + ":"
+  IF SCK THEN
+    SCK = 0
+    FOR j = 0 TO LCNT - 1
+      IF LaneMark$(j) = "S" THEN solo = 1
+    NEXT
+    b$ = a$
+    FOR j = 0 TO LCNT - 1
+      IF IsLane(j) THEN
+        k = k + 1
+        IF (solo = 1 AND LaneMark$(j) = "S") OR (solo = 0 AND LaneMark$(j) <> "_") THEN b$ = b$ + " " + STR$(k)
+      ENDIF
+    NEXT
+    j = FindLine(a$)
+    IF j < 0 THEN
+      IF LCNT >= LMAX THEN AddOut "no room for a scene", C_WARN : EXIT SUB
+      j = LCNT
+      UndoMark j, 0, 1, 8
+      LCNT = LCNT + 1
+    ELSE
+      UndoMark j, 1, 1, 8
+    ENDIF
+    L$(j) = b$ : IDIRTY = 2
+    Touched
+    AddOut MID$(b$, 4) + " stored", C_RES
+    EXIT SUB
+  ENDIF
+  j = FindLine(a$)
+  IF j < 0 THEN AddOut "no scene " + CHR$(64 + n) + " yet: Ctrl+K, then this key", C_WARN : EXIT SUB
+  w$ = MID$(L$(j), LEN(a$) + 1) + " "
+  g = 5
+  FOR j = 0 TO LCNT - 1
+    IF IsLane(j) THEN
+      k = k + 1 : b$ = LaneMark$(j)
+      IF INSTR(w$, " " + STR$(k) + " ") THEN SetMark j, "", g ELSE SetMark j, "_", g
+      ' the other lanes are undone together with the first
+      IF LaneMark$(j) <> b$ THEN g = 7
+    ENDIF
+  NEXT
+  AddOut MID$(a$, 4, 7), C_RES
+  IF LIVE THEN SendScore "live"
+END SUB
+
+' the line that starts with a$, -1 if none
+FUNCTION FindLine(a$)
+  LOCAL j
+  FindLine = -1
+  FOR j = 0 TO LCNT - 1
+    IF LEFT$(L$(j), LEN(a$)) = a$ THEN FindLine = j : EXIT FUNCTION
+  NEXT
+END FUNCTION
+
+FUNCTION IsLane(j)
+  LOCAL c
+  IsLane = 0
+  DO WHILE MID$(L$(j), c + 1, 1) = " "
+    c = c + 1
+  LOOP
+  IF LaneLabel(j, c) > 0 THEN IsLane = 1
+END FUNCTION
+
+' ---------------------------------------------------------------- undo
+' Call before a change: the k lines from j on become m lines. g is the kind:
+' 1 typing, 2 backspace, 3 delete, 4 number, 5 lanes, 6 slider, 7 goes with the one
+' before, 8 other. Changes of kind 1 to 4 on one line within 2 s are one step.
+SUB UndoMark(j, k, m, g)
+  LOCAL n, t
+  IF UCNT > 0 AND k = 1 AND m = 1 AND (g <= 4 OR g = 6) THEN
+    t = (UTOP + UMX - 1) MOD UMX
+    IF UG(t) = g AND UJ(t) = j AND UM(t) = 1 AND (g = 6 OR TIMER - UTM < 2000) THEN UTM = TIMER : EXIT SUB
+  ENDIF
+  UTM = TIMER
+  IF k > USL THEN UCNT = 0 : UUSED = 0 : EXIT SUB
+  DO WHILE UCNT = UMX OR UUSED + k > USL
+    t = (UTOP + UMX - UCNT) MOD UMX
+    UUSED = UUSED - UK(t) : UCNT = UCNT - 1
+  LOOP
+  UJ(UTOP) = j : UK(UTOP) = k : UM(UTOP) = m : UG(UTOP) = g : UP(UTOP) = USLOT
+  UX(UTOP) = CL : UY(UTOP) = CC
+  FOR n = 0 TO k - 1
+    UL$(USLOT) = L$(j + n) : USLOT = (USLOT + 1) MOD USL
+  NEXT
+  UUSED = UUSED + k : UCNT = UCNT + 1 : UTOP = (UTOP + 1) MOD UMX
+END SUB
+
+SUB Undo
+  LOCAL n, g, snd
+  IF HeldAny() THEN EXIT SUB
+  IF UCNT = 0 THEN AddOut "nothing to undo", C_WARN : EXIT SUB
+  IF NUMM THEN NumOff
+  DO
+    UTOP = (UTOP + UMX - 1) MOD UMX : UCNT = UCNT - 1
+    g = UG(UTOP)
+    Resize UJ(UTOP), UM(UTOP), UK(UTOP)
+    FOR n = 0 TO UK(UTOP) - 1
+      L$(UJ(UTOP) + n) = UL$((UP(UTOP) + n) MOD USL)
+    NEXT
+    USLOT = UP(UTOP) : UUSED = UUSED - UK(UTOP)
+    IF g >= 4 AND g <= 7 THEN snd = 1
+  LOOP UNTIL g <> 7 OR UCNT = 0
+  CL = MIN(UX(UTOP), LCNT - 1) : CC = MIN(UY(UTOP), LEN(L$(CL)))
+  IDIRTY = 2 : SDIRTY = 1
+  IF PIECE THEN
+    Touched
+    ' what changed the sound by itself also does so on the way back
+    IF LIVE AND snd THEN SendScore "live"
+  ENDIF
+END SUB
+
+' make room: the m lines from j on become k lines (to be filled in)
+SUB Resize(j, m, k)
+  LOCAL n, d
+  d = k - m
+  IF d > 0 THEN
+    FOR n = LCNT - 1 TO j + m STEP -1 : L$(n + d) = L$(n) : NEXT
+  ELSEIF d < 0 THEN
+    FOR n = j + m TO LCNT - 1 : L$(n + d) = L$(n) : NEXT
+    FOR n = LCNT + d TO LCNT - 1 : L$(n) = "" : NEXT
+  ENDIF
+  LCNT = LCNT + d
+  IF LCNT < 1 THEN LCNT = 1 : L$(0) = ""
+END SUB
+
+' ---------------------------------------------------------------- the Brick's help
+' a$ = "dice" (a new lane around the cursor) or "hist" (b$ = back or next version):
+' the Brick gets the score as it is now
+SUB AskBrick(a$, b$)
+  LOCAL j
+  IF IsScore() = 0 THEN EXIT SUB
+  IF HeldAny() THEN EXIT SUB
+  PRINT CHR$(RS); "C"; a$; " "; PNAME$; " "; b$;
+  FOR j = 0 TO LCNT - 1 : PRINT CHR$(10); L$(j); : NEXT
+  PRINT CHR$(US);
 END SUB
 
 SUB SetLayout(m)
@@ -769,19 +1170,21 @@ SUB FirePara
   FireLines a, b
 END SUB
 
-SUB SendScore
+' k$ = "play", "live" (a change made while it plays: mutes wait for the bar) or
+' "hold" (at once)
+SUB SendScore(k$)
   LOCAL j
   LPEND = 0
   HLOK = IsScore()
   PRINT CHR$(RS); "Cpiece";
-  IF IsScore() THEN PRINT " "; PNAME$;
+  IF IsScore() THEN PRINT " "; PNAME$; " "; k$;
   FOR j = 0 TO LCNT - 1 : PRINT CHR$(10); L$(j); : NEXT
   PRINT CHR$(US);
 END SUB
 
 ' the whole piece: the Brick plays every line, and tracks not in it stop
 SUB FireAll
-  SendScore
+  SendScore "play"
   IF IsScore() THEN LIVE = 1
   AddOut "> all of " + PNAME$, C_ECHO
   INERR = 0 : SCRB = 0
@@ -792,7 +1195,7 @@ SUB SavePiece
   PRINT CHR$(RS); "W"; PNAME$;
   FOR j = 0 TO LCNT - 1 : PRINT CHR$(10); L$(j); : NEXT
   PRINT CHR$(US);
-  PMOD = 0 : SDIRTY = 1
+  PMOD = 0 : HPM = HeldAny() : SDIRTY = 1
 END SUB
 
 ' ---------------------------------------------------------------- history
@@ -859,8 +1262,22 @@ SUB SendCode(s$)
   INERR = 0 : SCRB = 0
 END SUB
 
+' MMBasic reads the battery over the same wires as the keys, and may lose a key
+' pressed at that moment: so once a minute, and not while somebody types
+SUB ReadBat
+  LOCAL b = -1, g = 0
+  ON ERROR SKIP 1
+  b = MM.INFO(BATTERY)
+  ON ERROR SKIP 1
+  g = MM.INFO(CHARGING)
+  ON ERROR CLEAR
+  IF b < 0 OR b > 100 THEN b = -1
+  IF b <> BAT OR g <> CHRG THEN BAT = b : CHRG = g : SDIRTY = 1
+  BATT = TIMER
+END SUB
+
 SUB SendHello
-  PRINT CHR$(RS); "Hpicoterm "; VER$; " mm"; MMV$; " kb"; KBV$; CHR$(US);
+  PRINT CHR$(RS); "Hpicoterm "; VER$; " mm"; MMV$; " kb"; KBV$; " bat"; STR$(BAT); CHR$(US);
   LASTHB = TIMER
 END SUB
 
@@ -907,7 +1324,7 @@ SUB DrawOut
 END SUB
 
 SUB DrawStatus
-  LOCAL s$
+  LOCAL s$, b$
   IF PIECE THEN
     s$ = " " + PNAME$
     IF PMOD THEN s$ = s$ + "*"
@@ -918,7 +1335,19 @@ SUB DrawStatus
   ENDIF
   IF SCRB > 0 THEN s$ = s$ + "  scroll -" + STR$(SCRB)
   s$ = s$ + SPACE$(COLS)
-  s$ = LEFT$(LEFT$(s$, COLS - 12) + SPACE$(12), COLS - 12) + RIGHT$(SPACE$(12) + "host:" + HOST$ + " ", 12)
+  ' right: the battery (+ = charging), and the host only if it's missing
+  IF BAT >= 0 THEN
+    b$ = STR$(BAT) + "%"
+    IF CHRG THEN
+      b$ = b$ + "+"
+    ELSEIF BAT <= 15 THEN
+      b$ = "LOW " + b$
+    ENDIF
+    IF HOST$ = "--" THEN b$ = "no host " + STR$(BAT) + "%"
+  ELSE
+    b$ = "host:" + HOST$
+  ENDIF
+  s$ = LEFT$(LEFT$(s$, COLS - 12) + SPACE$(12), COLS - 12) + RIGHT$(SPACE$(12) + b$ + " ", 12)
   TEXT 0, 0, s$, "LT", 1, 1, C_BART, C_BAR
   SDIRTY = 0
 END SUB
@@ -926,7 +1355,7 @@ END SUB
 SUB DrawSep
   LOCAL s$
   IF PIECE THEN s$ = "F1 line F2 para F5 all F4 hush sF1 save" ELSE s$ = "F1 blk F2 run F3 stop F4 hush F5 clr"
-  IF PIECE AND IsScore() THEN s$ = "F5play F4hush SHIFT+F1save 2new 3like"
+  IF PIECE AND IsScore() THEN s$ = "F5play F4hush sF1save ^Zundo ^Ddice"
   IF NUMM THEN s$ = "NUM arrows change, Tab next, Esc done"
   TEXT 0, SEPROW * FH, LEFT$(s$ + SPACE$(COLS), COLS), "LT", 1, 1, C_DIM, C_SEP
 END SUB
