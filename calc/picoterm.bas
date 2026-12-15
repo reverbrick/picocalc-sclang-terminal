@@ -3,7 +3,7 @@
 ' mainboard USB-C (CH340 -> COM1 GP0/GP1); see PROTOCOL.md for framing.
 OPTION EXPLICIT
 OPTION DEFAULT INTEGER
-CONST VER$ = "0.4.1"
+CONST VER$ = "0.5.0"
 CONST COLS = 40, FH = 12
 CONST IW = 38, ORMAX = 18
 CONST OMAX = 200, LMAX = 120, LW = 120, HMAX = 20
@@ -114,6 +114,7 @@ SUB HandleFrame(f$)
       ' a piece: P name, then one L frame per line
       IF PIECE = 0 THEN SetLayout 1
       ClearInput : PNAME$ = LEFT$(p$, 20) : PMOD = 0 : PFIRST = 1 : SDIRTY = 1
+      DrawSep
     CASE "L"
       IF PFIRST THEN
         L$(0) = LEFT$(p$, LW - 4) : PFIRST = 0
@@ -325,9 +326,16 @@ SUB LeavePiece
   SetLayout 0
 END SUB
 
+' a Strudel score (NAME.strudel) always plays as a whole, through rustel
+FUNCTION IsScore()
+  IsScore = 0
+  IF RIGHT$(PNAME$, 8) = ".strudel" THEN IsScore = 1
+END FUNCTION
+
 ' send lines a..b as one block (comment and blank lines included; the Brick skips them)
 SUB FireLines(a, b)
   LOCAL j, n
+  IF IsScore() THEN FireAll : EXIT SUB
   n = 0
   FOR j = a TO b
     IF L$(j) <> "" THEN n = n + 1
@@ -346,6 +354,7 @@ END SUB
 ' the paragraph around the cursor: lines up to the blank lines around it
 SUB FirePara
   LOCAL a, b
+  IF IsScore() THEN FireAll : EXIT SUB
   IF L$(CL) = "" THEN EXIT SUB
   a = CL : b = CL
   DO WHILE a > 0
@@ -363,6 +372,7 @@ END SUB
 SUB FireAll
   LOCAL j
   PRINT CHR$(RS); "Cpiece";
+  IF IsScore() THEN PRINT " "; PNAME$;
   FOR j = 0 TO LCNT - 1 : PRINT CHR$(10); L$(j); : NEXT
   PRINT CHR$(US);
   AddOut "> all of " + PNAME$, C_ECHO
@@ -506,6 +516,7 @@ END SUB
 SUB DrawSep
   LOCAL s$
   IF PIECE THEN s$ = "F1 line F2 para F5 all F4 hush ^S save" ELSE s$ = "F1 blk F2 run F3 stop F4 hush F5 clr"
+  IF PIECE AND IsScore() THEN s$ = "F5 play  F3 stop  F4 hush  ^S save"
   TEXT 0, SEPROW * FH, LEFT$(s$ + SPACE$(COLS), COLS), "LT", 1, 1, C_DIM, RGB(30, 30, 30)
 END SUB
 

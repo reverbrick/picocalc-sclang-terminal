@@ -35,6 +35,7 @@ start)
   grep "\[picoterm\]" $D/sclang.log | tail -3
   ;;
 stop)
+  [ -x "$HERE/rustel.sh" ] && "$HERE/rustel.sh" kill
   running && send "~pt !? { ~pt[\\stop].value }" && sleep 0.5
   [ -f $D/sclang.pid ] && kill "$(cat $D/sclang.pid)" 2>/dev/null
   P=$(pidof sclang) && kill $P

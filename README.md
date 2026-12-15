@@ -170,6 +170,32 @@ edit d1                      (outside the piece view) put a track's line on the 
   `adb push mypiece.txt /mnt/SDCARD/picoterm/pieces/`.
 - F4 is `hush`.
 
+### Strudel scores (rustel)
+
+With [rustel](https://github.com/tzfm/rustel) installed on the Brick at
+`/mnt/SDCARD/rustel/rustel`, the piece view also edits and plays
+[Strudel](https://strudel.cc) scores. Type `open NAME.strudel`: a new name makes
+a new score, and `open first.strudel` opens the example. The same file plays on a
+computer with rustel.
+
+| Key (score open) | Does |
+|---|---|
+| F5 (also F1, F2) | play the whole score; while it plays, update it |
+| Ctrl+S | save it to `/mnt/SDCARD/picoterm/pieces/NAME.strudel` |
+| F4 hush | stop, letting the tail ring out |
+| F3 stop | stop now |
+
+- Playing doesn't save. A score with an error leaves the last good one playing,
+  and the error shows in red below the score.
+- `samples("local:")` gives the score the banks in `/mnt/SDCARD/picoterm/samples`.
+- The calc holds 120 lines of 116 plain ASCII characters. A bigger score isn't
+  opened, because saving it would cut it short.
+- Rustel is its own JACK client. It **bypasses BrickCollider's limiter and
+  LEVEL**, and its clock isn't synced to the mini tracks.
+- BrickCollider's PATCHES list doesn't show scores yet.
+- Building rustel for the Brick (JACK output and a light reverb) is described in
+  the sc-adat-appliance repo, `docs/audio/rustel-brick.md`.
+
 ### Samples
 
 Drum tracks also play samples, Tidal/SuperDirt style: each folder in

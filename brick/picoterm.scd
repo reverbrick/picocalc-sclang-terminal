@@ -53,7 +53,8 @@ clean = { |line|
 enqueue = { |line|
 	var s = clean.(line), i = 0;
 	while { i < s.size } { queue.add("O" ++ s.copyRange(i, min(i + 199, s.size - 1))); i = i + 200 };
-	while { queue.size > 100 } { queue.removeAt(0) };
+	// too much output: drop the oldest of it, never the lines of a piece
+	while { queue.size > 100 and: { (i = queue.detectIndex { |q| q[0] == $O }).notNil } } { queue.removeAt(i) };
 };
 
 evalCode = { |code|
@@ -76,7 +77,8 @@ handle = { |f|
 	{ kind == $C } {
 		// every block received, for debugging (not shown on the calc)
 		File.use("/tmp/picoterm/frames.log", "a", { |f| f.write(Date.getDate.stamp ++ " " ++ body.cs ++ "\n") });
-		evalCode.(body);
+		// a Strudel score goes to rustel (rustel.scd), the rest to sclang
+		if((~rsTake !? { ~rsTake.(body) }) != true) { evalCode.(body) };
 	}
 	{ kind == $B } { up = false; say.("link down: picoterm ended") }
 	// a piece saved from the calc's piece view: "name\nline\nline..."
@@ -152,6 +154,7 @@ runTask = {
 			ticks = ticks + 1;
 			if(paused.not) {
 				try { pollSerial.() } { |e| e.reportError; port = nil };
+				if(ticks % 10 == 0 and: { ~rsPoll.notNil }) { try { ~rsPoll.value } { |e| e.reportError } };
 				try { pollLog.(); pump.() } { |e| e.reportError };
 			};
 			0.01.wait;
@@ -249,13 +252,15 @@ upload = { |path, run = true|
 // of the calc's screen. A fresh sclang first clears its own group (it reuses
 // node IDs from 100000).
 s.doWhenBooted({
-	var mini = "/mnt/SDCARD/picoterm/mini.scd";
+	var mini = "/mnt/SDCARD/picoterm/mini.scd", rustel = "/mnt/SDCARD/picoterm/rustel.scd";
 	0.5.wait;
 	if(~ptFresh == true) { ~ptFree.value; ~ptFresh = false };
 	// the one-line track grammar, if Pmini is installed (see mini.scd)
 	// a broken mini.scd only turns mini off; the bridge still starts
 	if(\Pmini.asClass.notNil and: { File.exists(mini) }) { try { mini.load } { |e| e.reportError }; s.sync } {
 		"[picoterm] mini off: Pmini not installed".postln };
+	// Strudel scores, if rustel is installed (see rustel.scd)
+	if(File.exists(rustel) and: { File.exists("/mnt/SDCARD/rustel/rustel") }) { try { rustel.load } { |e| e.reportError } };
 	startBridge.();
 	say.("sclang ready, s = Brick scsynth");
 }, 50, {

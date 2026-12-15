@@ -21,6 +21,7 @@ Every message is a frame: `RS` (0x1E), one type letter, a payload, then `US`
 |---|---|
 | `RS H picoterm <ver> US` | Heartbeat, every 2 s while the program runs |
 | `RS C <code> US` | A code block to evaluate. Lines are separated by LF (0x0A). Any length. |
+| `RS C piece NAME.strudel LF line LF line ... US` | Play a whole Strudel score through rustel (0.5). Older versions send `piece` without the name. |
 | `RS W name LF line LF line ... US` | Save the piece view's text as piece `name` (0.4) |
 | `RS B US` | The program is ending (the user pressed Ctrl+C) |
 | `ACK` (0x06), not framed | The calc has processed one host frame |

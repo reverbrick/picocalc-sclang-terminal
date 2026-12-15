@@ -342,7 +342,7 @@ parseLine = { |line|
 			~ptmClock.tempo = rest[0].asFloat.clip(20, 300) / 240; "tempo " ++ rest[0]
 		}
 	}
-	{ w == "hush" } { ~ptmSong !? { ~ptmSong.stop; ~ptmSong = nil }; ~ptmTracks.keysDo(stopTrack); ~ptmMuted.clear; ~ptmSolo = nil; "hush" }
+	{ w == "hush" } { ~ptmSong !? { ~ptmSong.stop; ~ptmSong = nil }; ~ptmTracks.keysDo(stopTrack); ~ptmMuted.clear; ~ptmSolo = nil; ~rsStop.value; "hush" }
 	{ w == "stop" } { rest.do { |n| Pdef(("pt_" ++ n).asSymbol).stop }; "stopped " ++ rest.join(" ") }
 	{ w == "play" } { rest.do { |n| if(~ptmTracks[n.asSymbol].notNil) { Pdef(("pt_" ++ n).asSymbol).play(~ptmClock, quant: 1) } }; "playing " ++ rest.join(" ") }
 	{ w == "scale" } {
@@ -392,6 +392,7 @@ parseLine = { |line|
 	{ w == "piece" } { "piece " ++ ~ptmPiece }
 	{ w == "pieces" } {
 		var names = PathName(piecesDir).files.select { |p| p.extension == "txt" }.collect(_.fileNameWithoutExtension).sort;
+		if(~rsOpen.notNil) { names = names ++ PathName(piecesDir).files.select { |p| p.extension == "strudel" }.collect(_.fileName).sort };
 		names.join(" ").postln; names.size.asString ++ " pieces"
 	}
 	{ w == "song" } { playSong.(rest) }
@@ -470,16 +471,17 @@ keepScene = { |name|
 };
 // open a piece: it becomes the current one, and the calc shows it (piece view)
 ~ptmOpen = { |name|
-	var lines, p;
-	name = cleanName.(name);
-	if(name.isEmpty) { err.("open NAME") } {
+	var lines, p, score = ~rsIs !? { ~rsIs.(name) } ? false;
+	name = if(score) { name } { cleanName.(name) };
+	case { score } { ~rsOpen.(name) }   // NAME.strudel: rustel.scd
+	{ name.isEmpty } { err.("open NAME") } {
 		p = piecePath.(name);
 		if(File.exists(p).not) { File.use(p, "w", { |f| f.write("// " ++ name ++ "\ntempo " ++ (~ptmClock.tempo * 240).round(0.01) ++ "\n\n") }) };
 		lines = readPiece.(name);
 		while { lines.notEmpty and: { lines.last.isEmpty } } { lines = lines.drop(-1) };
 		~ptmPiece = name; ~ptmScene = nil;
 		File.use("/tmp/picoterm/piece", "w", { |f| f.write(name) });
-		if(~pt.notNil and: { ~pt[\isUp].value }) { ~pt[\piece].(name, lines); ~ptmOnCalc = name };
+		if(~pt.notNil and: { ~pt[\isUp].value }) { ~pt[\piece].(name, lines); ~ptmOnCalc = name; ~rsOnCalc = nil };
 		logLine.("open " ++ name);
 		"open " ++ name ++ ": " ++ lines.size ++ " lines"
 	}
@@ -487,7 +489,8 @@ keepScene = { |name|
 // a piece saved from the calc: "name\nline\nline..."
 ~ptmSave = { |body|
 	var lines = body.split($\n), name = cleanName.(lines[0]);
-	if(name.isEmpty) { "ERROR: save: no piece name".postln } {
+	case { ~rsIs !? { ~rsIs.(lines[0]) } ? false } { ~rsSave.(body) }
+	{ name.isEmpty } { "ERROR: save: no piece name".postln } {
 		File.use(piecePath.(name), "w", { |f| lines.drop(1).do { |l| f.write(l ++ "\n") } });
 		logLine.("save " ++ name);
 		("-> saved " ++ name ++ ": " ++ (lines.size - 1) ++ " lines").postln;
