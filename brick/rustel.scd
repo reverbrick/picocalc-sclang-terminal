@@ -33,8 +33,12 @@ var ended, ctl, ctlPath = dir +/+ "ctl", hasIn, node = 2801, amp;
 var layout, wanted = Dictionary.new, askedAt = 0, waiting = false, serial = 0, slidersPath = "/tmp/picoterm/sliders";
 var takeLayout, sliderName, sendSliders, writeBack, wroteAt = 0, dropSliders, numAfter;
 var refire = false;
+var ahead = 0.7;
 // a score asked for before the calc reported in: opened when it does
 var waitOpen, waitTill = 0;
+// lanes.scd: the text rustel has (sent), where its lines are on the calc, and which
+// lanes play until which bar
+var sent, lanes, plan, seenCycle, seenAt, seenCps, flushedAt = 0, barNow, hist, dice;
 var sync, align = \off, seen = 0, phase, sentTempo, sentTempoAt = -10, lead = -0.008, busy, pollTempo, restartAt = 0;
 // rustel's notes sound this much later than its reports say, next to scsynth's (measured on
 // a recording: 18.5 ms earlier)
@@ -53,16 +57,33 @@ run = { |what| (script ++ " " ++ what).unixCmd(postOutput: false) };
 
 ~rsIs = { |name| name.asString.endsWith(ext) };
 
-play = { |lines|
+// the cycle that sounds now
+barNow = { if(seenCycle.notNil) { seenCycle + ((Main.elapsedTime - seenAt) * seenCps) } };
+
+// how: \play, \live (a change while it plays: lanes start and stop on the next bar) or
+// \hold (they do so at once)
+play = { |lines, how = \play|
+	var running = File.exists(dir +/+ "pid"), new = ~rsLanes.parseLanes(lines), want = ~rsLanes.whichPlay(new), cyc = barNow.(), bar, old;
+	if(running and: { plan.notNil } and: { cyc.notNil } and: { new.every { |x| x[\last].notNil } }
+		and: { new.collect(_[\name]).asArray == lanes.collect(_[\name]).asArray }) {
+		old = plan;
+		// rustel needs `ahead` seconds to take a new text
+		if(how != \hold) { bar = (cyc + (ahead * seenCps)).ceil.asInteger };
+		// a played text with other marks starts at once, unless it is what we wait for
+		if(how == \play and: { want != plan.collect { |p| if(p[1].size.odd) { p[0].not } { p[0] } } }) { bar = nil };
+	};
+	plan = ~rsPlan.(old, want, cyc, bar); lanes = new;
+	sent = ~rsLanes.compileFor(lines, lanes, plan);
 	// write, then rename: rustel never sees half a score
-	File.use(dir +/+ "new", "w", { |f| lines.do { |l| f.write(l ++ "\n") } });
+	File.use(dir +/+ "new", "w", { |f| sent[\lines].do { |l| f.write(l ++ "\n") } });
 	pending.clear;
 	texts = lines;
-	starts = [0] ++ lines.collect { |l| l.size + 1 }.integrate;
+	starts = [0] ++ sent[\lines].collect { |l| l.size + 1 }.integrate;
 	("cd " ++ dir ++ " && sha256sum new > rev && mv new score.strudel").systemCmd;
 	rev = File.readAllString(dir +/+ "rev").keep(64);
 	layout !? { layout[\sliders].do { |x| x[\cur] = x[\orig]; x[\next] = nil } };
-	if(File.exists(dir +/+ "pid").not) {
+	if(running.not) {
+		seenCycle = nil;
 		// a new start: rustel's bar has to be lined up with ours
 		align = \start; seen = 0; phase = nil; offset = nil;
 		sentTempo = ~ptmClock.tempo; sentTempoAt = -10;
@@ -116,6 +137,7 @@ ended = {
 			~rsOnCalc = base ++ ext; ~ptmOnCalc = nil;
 			File.use("/tmp/picoterm/piece", "w", { |f| f.write(base ++ ext) });   // BrickCollider's PATCHES list marks it
 			"open " ++ base ++ ext ++ ": " ++ lines.size ++ " lines"
+				++ if(~rsHist.hasNewer(base, lines)) { "\nWARNING: a later version wasn't saved: Ctrl+N" } { "" }
 		}
 	}
 };
@@ -133,11 +155,42 @@ ended = {
 	}
 };
 
+// the version before or after the text on the calc, which is kept too
+hist = { |name, lines, way|
+	var v;
+	if(lines.every(_.isEmpty)) { err.("nothing to go back from") } {
+		v = ~rsHist.stepText(name, lines, if(way == "back") { -1 } { 1 });
+		if(v.isNil) { if(way == "back") { "this is the oldest version" } { "this is the newest version" } } {
+			pending.clear;
+			~pt[\piece].(name ++ ext, v[2]); ~pt[\unsaved].value;
+			refire = File.exists(dir +/+ "pid");
+			name ++ ": version " ++ v[0] ++ " of " ++ v[1]
+		}
+	}
+};
+
+// a new lane in place of the one around line `at` (gen.scd)
+dice = { |lines, at|
+	var all = ~rsLanes.parseLanes(lines), x = all.reverse.detect { |y| y[\line] <= at }, new;
+	case
+	{ ~genLane.isNil } { err.("gen isn't loaded") }
+	{ x.isNil } { err.("no lane here") }
+	{ x[\last].isNil } { err.("this lane doesn't end: check its brackets") }
+	{
+		new = ~genLane.(lines, all, x);
+		if(new.isString) { err.(new) } {
+			~pt[\lane].(x[\line], x[\last] - x[\line] + 1, new);
+			"new " ++ x[\name] ++ " (Ctrl+Z: the old one)"
+		}
+	}
+};
+
 // body: "NAME.strudel\nline\nline..."
 ~rsSave = { |body|
 	var lines = body.split($\n), base = baseName.(lines[0]);
 	if(base.isEmpty) { "ERROR: save: no score name".postln } {
 		File.use(pieces +/+ base ++ ext, "w", { |f| lines.drop(1).do { |l| f.write(l ++ "\n") } });
+		~rsHist.keepText(base, lines.drop(1));
 		("-> saved " ++ base ++ ext ++ ": " ++ (lines.size - 1) ++ " lines").postln;
 	}
 };
@@ -149,7 +202,13 @@ ended = {
 	case
 	{ lines.size > 1 and: { head[0] == "piece" } and: {
 		if(head.size == 1) { ~rsOnCalc.notNil } { ~rsIs.(head[1]) } } } {
-		{ play.(lines.drop(1)) }.defer; true }
+		// calc 0.14: "piece NAME.strudel play|live|hold"
+		{
+			play.(lines.drop(1), (head[2] ? "play").asSymbol);
+			if(head.size > 1) { ~rsHist.keepText(baseName.(head[1]), lines.drop(1), (head[2] ? "play") != "play") };
+		}.defer; true }
+	{ lines.size > 1 and: { ["hist", "dice"].includesEqual(head[0]) } and: { head.size == 3 } and: { ~rsIs.(head[1]) } } {
+		{ ("-> " ++ if(head[0] == "hist") { hist.(baseName.(head[1]), lines.drop(1), head[2]) } { dice.(lines.drop(1), head[2].asInteger) }).postln }.defer; true }
 	{ ~rsOnCalc.notNil and: { code.beginsWith("$") } } { "WARNING: F5 plays the whole score".postln; true }
 	{ false }
 };
@@ -273,13 +332,14 @@ lightUp = {
 			};
 			spans.keysValuesDo { |c, dur|
 				var line = (starts.indexOfGreaterThan(c[0]) !? (_ - 1)), col, len;
-				if(line.notNil and: { line < texts.size } and: { bytes.size < 240 }) {
+				if(line.notNil and: { line < sent[\lines].size } and: { sent[\lineOf][line].notNil } and: { bytes.size < 240 }) {
 					col = c[0] - starts[line];
-					len = min(c[1] - c[0], texts[line].size - col).clip(0, 93);
+					len = min(c[1] - c[0], sent[\lines][line].size - col).clip(0, 93);
+					col = col + sent[\fix][line];
 					// a slider before it on this line may have changed length
 					layout !? { layout[\sliders].do { |x|
 						if(x[\from] < c[0] and: { x[\from] >= starts[line] }) { col = col + x[\cur].size - x[\orig].size } } };
-					if(len > 0) { bytes.addAll(base94.(line) ++ base94.(col) ++ [len, (dur * 50).asInteger.clip(1, 93)]) };
+					if(len > 0) { bytes.addAll(base94.(sent[\lineOf][line]) ++ base94.(col) ++ [len, (dur * 50).asInteger.clip(1, 93)]) };
 				};
 			};
 			if(bytes.notEmpty) { ~pt[\light].(bytes.collect(_ + 160).asArray); litAt = now };
@@ -355,7 +415,7 @@ takeLayout = { |line|
 			waiting = false;
 		} {
 			if(r == rev) {
-				code = texts.join("\n"); names = List.new; serial = serial + 1;
+				code = sent[\lines].join("\n"); names = List.new; serial = serial + 1;
 				wanted.clear; waiting = false;
 				layout = (gen: numAfter.(line, "generation"), rev: r, sliders: list.collect { |x|
 					var from = x["from"].asInteger, orig = code.copyRange(from, x["to"].asInteger - 1), name, n = 1;
@@ -425,6 +485,7 @@ pollTempo = { |now|
 // What's left, and drift, is taken away a few milliseconds at a time.
 sync = { |cps, cycle, now|
 	var off, wait;
+	seenCycle = cycle; seenAt = now; seenCps = cps;
 	if(align != \off) {
 		seen = seen + 1;
 		if(absdif(cps, ~ptmClock.tempo) > 0.0002 and: { now - sentTempoAt > 1.5 }) {
@@ -488,6 +549,7 @@ if(hasIn) {
 	if(refire and: { ~pt[\idle].value }) { refire = false; ~pt[\keys].([149]) };   // K_F5
 	if(tick % 3 == 0) { readUi.(); sendSliders.(now); writeBack.(now); pollTempo.(now) };
 	if(tick % 10 == 0) { readLog.() };
+	if(now - flushedAt > 3) { flushedAt = now; ~rsHist[\flush].value };
 	lightUp.();
 };
 

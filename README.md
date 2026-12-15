@@ -226,7 +226,18 @@ More, such as muting lanes by number, is listed under
   opened, because saving it would cut it short.
 - Mute and solo are Strudel's own marks, written into the score: `_bass:` is
   muted, and while any lane is marked `Sbass:` only such lanes play. While a
-  score plays they take effect at once.
+  score plays, lanes start and stop on the next bar (the one after, if it is less
+  than 0.7 s away). The hold keys work at once.
+- **Scenes.** Four sets of lanes, A to D, for switching on the bar. They are kept
+  in the score as comments, `// scene A: 1 2 5`, with the lanes counted from the top:
+  if you add or remove a lane, store them again.
+- **Versions.** The Brick keeps a copy each time you play or save a score, in
+  `/mnt/SDCARD/picoterm/history/NAME` (the last 50; changes made while it plays
+  count as one). Going back or forward keeps what is on the screen too, and if the
+  score is playing, the other version takes over. Ctrl+S makes it the saved one.
+- **A new lane.** In a score from `gen`, Ctrl+D replaces the lane around the cursor
+  by a new one that fits the others as they are now. Its sliders and its mute stay.
+  The kick and the snare keep their steps and get another sound.
 - **Sliders on the Brick.** Each `slider(value, min, max, step)` of the playing
   score, such as `.lpf(slider(800, 100, 4000, 10))`, gets a cell on
   BrickCollider's SCORE page, named after its lane and what it controls. A move
@@ -402,6 +413,11 @@ Keys marked ¹ need the patched keyboard firmware 1.F (see below).
 | Alt+1 to 9 ¹ | score | mute or unmute lane 1 to 9, counted from the top |
 | Alt+Shift+1 to 9 ¹ | score | solo lane 1 to 9, or take the solo off |
 | Ctrl+1 to 9, held ¹ | score | mute the lane until you let go; a muted lane plays instead |
+| Ctrl+Q, W, E, R | score | play scene A, B, C, D |
+| Ctrl+K, then one of those | score | store which lanes play now as that scene |
+| Ctrl+D | score from `gen` | write the lane around the cursor anew |
+| Ctrl+P, Ctrl+N | score | the version played before, or after, this one |
+| Ctrl+Z | everywhere | undo (up to 30 steps) |
 | Ctrl+Up, Ctrl+Down ¹ | score | to the lane above or below |
 | Ctrl+Up, Ctrl+Down ¹ | other pieces | to the paragraph above or below |
 | Ctrl+Left, Ctrl+Right ¹ | everywhere | to the previous or next word |
@@ -421,7 +437,7 @@ The keyboard itself handles these, in any program:
 | Alt+B | battery level: the LED blinks once (under 33%), twice (under 66%) or three times |
 
 A hold key takes effect about 0.4 s after you press it or let go, because the
-whole score is sent again.
+whole score is sent again. Undo can't be undone; Ctrl+P may still have the text.
 
 ### Keyboard firmware
 
@@ -436,6 +452,10 @@ MMBasic counts Ctrl from then, so a quick Ctrl+S types an `s`. The Shift+F keys
 have no such delay.
 
 ## Screen
+
+The status bar shows the calc's battery on the right: `+` while it charges, `LOW`
+from 15% down, and `no host` if the Brick or PC doesn't answer. It's read once a
+minute, when no key was pressed for 5 seconds.
 
 40 × 26 characters (8 × 12 font, 320 × 320). Row 0 is the status bar (mode,
 scrollback, host state). Rows 1–18 are output, row 19 shows key hints, and
