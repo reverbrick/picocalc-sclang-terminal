@@ -212,19 +212,22 @@ upload = { |path, run = true|
 			putStr.("AUTOSAVE\r"); drain.(0.5);
 			lines.do { |l| putStr.(l ++ "\r\n"); drain.(0.03) };
 			port.put(26);
-			out = drain.(5.0, "> ");
+			out = drain.(15.0, "> ");
 			if(out.contains("Saved").not) { err = "AUTOSAVE failed: " ++ out };
 		};
 		if(err.isNil) {
 			putStr.("LIST ALL\r");
-			got = drain.(10.0, "\r\n> ");
+			got = drain.(40.0, "\r\n> ");   // ends at the prompt; a long program takes over 10 s
 			got = got.copyToEnd((got.find("LIST ALL") ? -8) + 8);
 			i = got.indexOf(27.asAscii);  // colour codes before the prompt
 			if(i.notNil) { got = got.copyRange(0, i - 1) };
 			got = norm.(got);
 			if(got.endsWith(">")) { got = got.drop(-1) };
 			want = norm.(lines.join("\n"));
-			if(got != want) { err = "program on the PicoCalc differs from the file (keys pressed during upload?). Not running it; upload again." };
+			if(got != want) {
+				File.use("/tmp/picoterm/upload.got", "w", { |f| f.write(got) });
+				File.use("/tmp/picoterm/upload.want", "w", { |f| f.write(want) });
+				err = "program on the PicoCalc differs from the file (keys pressed during upload?). Not running it; upload again." };
 		};
 		if(err.isNil) {
 			say.("upload: verified");
@@ -244,6 +247,8 @@ upload = { |path, run = true|
 	piece: { |name, lines| queue.add("P" ++ clean.(name)); lines.do { |l| queue.add("L" ++ clean.(l).keep(200)) } },
 	// add lines at the end of the piece open on the calc
 	append: { |lines| lines.do { |l| queue.add("A" ++ clean.(l).keep(200)) } },
+	// type on the calc: its program reads serial bytes as keys (for tests; codes in picoterm.bas)
+	keys: { |codes| if(up and: { awaiting.not }) { port.putAll(codes) } },
 	isUp: { up },
 	status: { say.("link " ++ if(up) { "up" } { "down" } ++ ", port " ++ if(port.isNil) { "closed" } { "open" } ++ ", queue " ++ queue.size ++ ", loop " ++ ticks) }
 );

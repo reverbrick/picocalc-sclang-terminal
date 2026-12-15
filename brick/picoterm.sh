@@ -53,7 +53,7 @@ upload)
   running || { echo "sclang not running ($0 start)"; exit 1; }
   F=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
   send "~pt[\\upload].(\"$F\")"
-  i=0; while [ $i -lt 60 ] && ! tail -n 3 $D/sclang.log | grep -q "upload \(done\|stopped\)"; do sleep 1; i=$((i+1)); done
+  i=0; while [ $i -lt 120 ] && ! tail -n 3 $D/sclang.log | grep -q "upload \(done\|stopped\)"; do sleep 1; i=$((i+1)); done
   grep "\[picoterm\] upload" $D/sclang.log | tail -4
   ;;
 eval) send "$2" ;;

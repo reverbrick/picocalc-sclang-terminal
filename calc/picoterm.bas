@@ -3,7 +3,7 @@
 ' mainboard USB-C (CH340 -> COM1 GP0/GP1); see PROTOCOL.md for framing.
 OPTION EXPLICIT
 OPTION DEFAULT INTEGER
-CONST VER$ = "0.5.0"
+CONST VER$ = "0.6.0"
 CONST COLS = 40, FH = 12
 CONST IW = 38, ORMAX = 18
 CONST OMAX = 200, LMAX = 120, LW = 120, HMAX = 20
@@ -41,6 +41,10 @@ DIM FR$ LENGTH 255
 DIM INFR = 0, LASTIN = 0, LASTHB = -10000, HOSTT = -100000, SDIRTY = 1
 DIM HOST$ = "--"
 DIM k$, i, quit = 0
+' number mode: NS, NN = start and length of the selected number on line CL
+DIM NUMM = 0, NS = 0, NN = 0, NDEC = 0
+' a playing score follows number changes: LPEND = change not sent yet
+DIM LIVE = 0, LPEND = 0, LT0 = 0, LT1 = 0
 
 OPTION BREAK 0
 OPTION CONSOLE SERIAL
@@ -62,6 +66,9 @@ DO
     ' full redraws wait for a pause, so a piece arriving line by line draws once
     IF IDIRTY = 1 OR (IDIRTY = 2 AND TIMER - LASTIN > 60) THEN DrawInput
     IF SDIRTY THEN DrawStatus
+    IF LPEND THEN
+      IF TIMER - LT1 > 250 OR TIMER - LT0 > 700 THEN SendScore
+    ENDIF
     IF TIMER - LASTHB > 2000 THEN SendHello
     IF HOST$ <> "--" AND TIMER - HOSTT > 5000 THEN HOST$ = "--" : SDIRTY = 1
   ENDIF
@@ -150,6 +157,10 @@ END FUNCTION
 
 ' ---------------------------------------------------------------- keys
 SUB HandleKey(c)
+  IF c = 9 OR NUMM THEN
+    IF NumKey(c) THEN EXIT SUB
+  ENDIF
+  IF c = K_F3 OR c = K_F4 THEN LIVE = 0 : LPEND = 0
   IF PIECE THEN
     IF PieceKey(c) THEN EXIT SUB
   ENDIF
@@ -264,6 +275,164 @@ SUB ClearInput
   LOCAL j
   FOR j = 0 TO LCNT - 1 : L$(j) = "" : NEXT
   LCNT = 1 : CL = 0 : CC = 0 : ITOPL = 0 : HPOS = HCNT : IDIRTY = 2
+  LIVE = 0 : LPEND = 0
+  IF NUMM THEN NumOff
+END SUB
+
+' ---------------------------------------------------------------- number mode
+' Tab selects the next number. As on the Brick, left and right change it by a
+' small step, up and down by a big one. Returns 1 if the key was handled here.
+FUNCTION NumKey(c)
+  NumKey = 1
+  SELECT CASE c
+    CASE 9
+      IF NUMM THEN NumKey = NextNum(NS + NN) ELSE NumKey = NextNum(CC - 1)
+    CASE K_LT
+      ChangeNum -1, 0
+    CASE K_RT
+      ChangeNum 1, 0
+    CASE K_DN
+      ChangeNum -1, 1
+    CASE K_UP
+      ChangeNum 1, 1
+    CASE 27
+      NumOff
+    CASE 13
+      NumOff
+      ' on the one-line input Enter also sends
+      IF BLOCKMODE = 0 THEN NumKey = 0
+    CASE 48 TO 57
+      ' typing a digit replaces the number
+      L$(CL) = LEFT$(L$(CL), NS) + MID$(L$(CL), NS + NN + 1)
+      CC = NS : NumOff : NumKey = 0
+    CASE K_F1 TO K_F5, 19
+      NumKey = 0
+    CASE ELSE
+      NumOff : NumKey = 0
+  END SELECT
+END FUNCTION
+
+SUB NumOff
+  NUMM = 0 : IDIRTY = 2
+  DrawSep
+END SUB
+
+FUNCTION IsDig(c$)
+  IsDig = 0
+  IF c$ >= "0" AND c$ <= "9" THEN IsDig = 1
+END FUNCTION
+
+' the first number on line j that ends after column f; note names (c4), track
+' names (d1) and comments don't count
+FUNCTION FindNum(j, f)
+  LOCAL p, q, n, a$, b$
+  FindNum = 0
+  IF LEFT$(L$(j), 2) = "//" THEN EXIT FUNCTION
+  n = LEN(L$(j)) : p = 1
+  DO WHILE p <= n
+    IF IsDig(MID$(L$(j), p, 1)) THEN
+      q = p
+      DO WHILE IsDig(MID$(L$(j), q + 1, 1))
+        q = q + 1
+      LOOP
+      IF MID$(L$(j), q + 1, 1) = "." AND IsDig(MID$(L$(j), q + 2, 1)) THEN
+        q = q + 2
+        DO WHILE IsDig(MID$(L$(j), q + 1, 1))
+          q = q + 1
+        LOOP
+      ENDIF
+      a$ = " "
+      IF p > 1 THEN a$ = MID$(L$(j), p - 1, 1)
+      IF q > f AND INSTR("abcdefghijklmnopqrstuvwxyz_#", LCASE$(a$)) = 0 THEN
+        NS = p - 1 : NN = q - p + 1
+        IF a$ = "-" THEN
+          b$ = " "
+          IF p > 2 THEN b$ = MID$(L$(j), p - 2, 1)
+          IF INSTR(" (<[,:", b$) > 0 THEN NS = NS - 1 : NN = NN + 1
+        ENDIF
+        FindNum = 1
+        EXIT FUNCTION
+      ENDIF
+      p = q + 1
+    ELSE
+      p = p + 1
+    ENDIF
+  LOOP
+END FUNCTION
+
+' select the next number after column f, going round at the end; 0 if none
+FUNCTION NextNum(f)
+  LOCAL k, j, g
+  NextNum = 0
+  FOR k = 0 TO LCNT
+    j = (CL + k) MOD LCNT
+    g = 0
+    IF k = 0 THEN g = f
+    IF FindNum(j, g) THEN
+      CL = j : CC = NS + NN : NDEC = 0 : IDIRTY = 2
+      IF NUMM = 0 THEN NUMM = 1 : DrawSep
+      NextNum = 1
+      EXIT FUNCTION
+    ENDIF
+  NEXT
+END FUNCTION
+
+' d = 1 or -1. Whole numbers move by 1 (10 from 1000), big steps are 4, 50 or
+' 500. Decimals move by 0.01, or their last digit if finer; a big step is 10 of
+' those. Only a number written with a minus goes below 0; *n and /n stop at 1.
+SUB ChangeNum(d, big)
+  LOCAL s$, t$, f$, p, v, st, neg, lo
+  s$ = MID$(L$(CL), NS + 1, NN)
+  IF LEFT$(s$, 1) = "-" THEN neg = 1 : s$ = MID$(s$, 2)
+  p = INSTR(s$, ".")
+  IF p > 0 THEN
+    f$ = MID$(s$, p + 1)
+    NDEC = MAX(NDEC, MAX(LEN(f$), 2))
+    DO WHILE LEN(f$) < NDEC
+      f$ = f$ + "0"
+    LOOP
+    v = VAL(LEFT$(s$, p - 1) + f$)
+    st = 1
+    IF big THEN st = 10
+  ELSE
+    v = VAL(s$)
+    st = 1
+    IF v >= 1000 THEN st = 10
+    IF big THEN
+      st = 4
+      IF v >= 100 THEN st = 50
+      IF v >= 1000 THEN st = 500
+    ENDIF
+  ENDIF
+  IF neg THEN v = -v
+  v = v + d * st
+  IF neg = 0 THEN
+    IF NS > 0 AND p = 0 THEN
+      t$ = MID$(L$(CL), NS, 1)
+      IF t$ = "*" OR t$ = "/" THEN lo = 1
+    ENDIF
+    IF v < lo THEN v = lo
+  ENDIF
+  t$ = STR$(ABS(v))
+  IF p > 0 THEN
+    DO WHILE LEN(t$) <= NDEC
+      t$ = "0" + t$
+    LOOP
+    t$ = LEFT$(t$, LEN(t$) - NDEC) + "." + RIGHT$(t$, NDEC)
+    ' no trailing zeros, but always one decimal
+    DO WHILE RIGHT$(t$, 1) = "0" AND MID$(t$, LEN(t$) - 1, 1) <> "."
+      t$ = LEFT$(t$, LEN(t$) - 1)
+    LOOP
+  ENDIF
+  IF v < 0 THEN t$ = "-" + t$
+  IF LEN(L$(CL)) - NN + LEN(t$) > LW - 4 THEN EXIT SUB
+  L$(CL) = LEFT$(L$(CL), NS) + t$ + MID$(L$(CL), NS + NN + 1)
+  NN = LEN(t$) : CC = NS + NN : IDIRTY = MAX(IDIRTY, 1)
+  IF PIECE THEN Touched
+  IF LIVE THEN
+    IF LPEND = 0 THEN LT0 = TIMER
+    LPEND = 1 : LT1 = TIMER
+  ENDIF
 END SUB
 
 ' ---------------------------------------------------------------- piece view
@@ -368,13 +537,19 @@ SUB FirePara
   FireLines a, b
 END SUB
 
-' the whole piece: the Brick plays every line, and tracks not in it stop
-SUB FireAll
+SUB SendScore
   LOCAL j
+  LPEND = 0
   PRINT CHR$(RS); "Cpiece";
   IF IsScore() THEN PRINT " "; PNAME$;
   FOR j = 0 TO LCNT - 1 : PRINT CHR$(10); L$(j); : NEXT
   PRINT CHR$(US);
+END SUB
+
+' the whole piece: the Brick plays every line, and tracks not in it stop
+SUB FireAll
+  SendScore
+  IF IsScore() THEN LIVE = 1
   AddOut "> all of " + PNAME$, C_ECHO
   INERR = 0 : SCRB = 0
 END SUB
@@ -516,7 +691,8 @@ END SUB
 SUB DrawSep
   LOCAL s$
   IF PIECE THEN s$ = "F1 line F2 para F5 all F4 hush ^S save" ELSE s$ = "F1 blk F2 run F3 stop F4 hush F5 clr"
-  IF PIECE AND IsScore() THEN s$ = "F5 play  F3 stop  F4 hush  ^S save"
+  IF PIECE AND IsScore() THEN s$ = "F5 play F4 hush ^S save Tab numbers"
+  IF NUMM THEN s$ = "NUM arrows change, Tab next, Esc done"
   TEXT 0, SEPROW * FH, LEFT$(s$ + SPACE$(COLS), COLS), "LT", 1, 1, C_DIM, RGB(30, 30, 30)
 END SUB
 
@@ -539,7 +715,9 @@ SUB DrawRow(j)
   IF j = CL AND CC >= IW THEN off = CC - IW + 1
   s$ = MID$(L$(j), off + 1, IW)
   TEXT 0, y, p$ + s$ + SPACE$(IW - LEN(s$)), "LT", 1, 1, col, C_BG
-  IF j = CL THEN
+  IF j = CL AND NUMM THEN
+    TEXT (2 + NS - off) * 8, y, MID$(L$(j), NS + 1, NN), "LT", 1, 1, C_BG, C_WARN
+  ELSEIF j = CL THEN
     s$ = MID$(L$(j), CC + 1, 1)
     IF s$ = "" THEN s$ = " "
     TEXT (2 + CC - off) * 8, y, s$, "LT", 1, 1, C_BG, C_CUR

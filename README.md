@@ -170,6 +170,27 @@ edit d1                      (outside the piece view) put a track's line on the 
   `adb push mypiece.txt /mnt/SDCARD/picoterm/pieces/`.
 - F4 is `hush`.
 
+### Numbers with the arrows
+
+**Tab** selects the next number (after the last one it starts again from the
+top), in pieces, in scores and on the input line:
+
+| Key (number selected) | Does |
+|---|---|
+| Left, Right | one step down or up |
+| Down, Up | a big step down or up |
+| Tab | next number |
+| a digit | type a new number over it |
+| Esc, Enter | done (on the one-line input, Enter also sends) |
+
+- Whole numbers step by 1 and 4, by 1 and 50 from 100, and by 10 and 500 from
+  1000. Decimals step by 0.01 and 0.1, or finer if written with more digits.
+- Numbers stop at 0, or at 1 after `*` and `/`. Only one written with a minus
+  goes below 0.
+- Note names (`c4`) and track names (`d1`) are skipped.
+- While a score plays, changes are sent to rustel as you make them. In a piece
+  of mini lines, F1 fires the changed line.
+
 ### Strudel scores (rustel)
 
 With [rustel](https://github.com/tzfm/rustel) installed on the Brick at
