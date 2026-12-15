@@ -240,7 +240,9 @@ More, such as muting lanes by number, is listed under
   The kick and the snare keep their steps and get another sound.
 - **Sliders on the Brick.** Each `slider(value, min, max, step)` of the playing
   score, such as `.lpf(slider(800, 100, 4000, 10))`, gets a cell on
-  BrickCollider's SCORE page, named after its lane and what it controls. A move
+  BrickCollider's SCORE page, named after its lane and what it controls (a `$:`
+  lane takes its name from a comment above it, such as `// kick: four to the floor`).
+  While a score is open, BrickCollider shows only this page and SYS. A move
   on the Brick also changes the number in the text on the calc, so Ctrl+S keeps
   it. It stays out of the text if you have since changed that number yourself.
 - **Tempo and bar are shared** with the mini tracks. `tempo 130` changes the

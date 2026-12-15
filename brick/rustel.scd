@@ -366,7 +366,7 @@ numAfter = { |line, key|
 
 // a name of up to 12 letters for the slider at `from`: what it controls ("bass lpf")
 sliderName = { |code, from|
-	var i = from - 1, depth = 0, what, before, lane, after, sound, m;
+	var i = from - 1, depth = 0, what, before, lane, after, sound, note, m;
 	// back over "slider(" to the call it is in, or the variable it sets
 	i = (code.keep(from).findBackwards("slider") ? from) - 1;
 	while { i >= 0 and: { depth >= 0 } } {
@@ -377,7 +377,9 @@ sliderName = { |code, from|
 	before = code.keep(i + 1);
 	m = before.findRegexp("([A-Za-z_][A-Za-z0-9_]*) *$");
 	what = if(m.isEmpty) { "slider" } { m.last[1] };
-	// the lane: its label, or for `$:` its first sound
+	if(what == "postgain") { what = "level" };   // too long for a cell with the lane's name
+	// the lane: its label, or for `$:` the name in the comment above it
+	// ("// kick: four to the floor"), else its first sound
 	m = code.keep(from).findRegexp("(^|\n) *([A-Za-z_$][A-Za-z0-9_$]*) *:");
 	if(m.notEmpty) {
 		lane = m[m.size - 1][1];
@@ -385,9 +387,10 @@ sliderName = { |code, from|
 		lane = lane.reject { |c| c == $_ };
 		if(lane.size > 1 and: { lane[0] == $S }) { lane = lane.drop(1) };
 		if(lane == "$") {
+			note = code.keep(m[m.size - 3][0]).split($\n).last.findRegexp("^ *// *([A-Za-z][A-Za-z0-9]*) *:");
 			sound = after.keep((after.drop(1).findRegexp("\n *[A-Za-z_$][A-Za-z0-9_$]* *:").first ? [after.size])[0] + 1)
 				.findRegexp("[^a-z](s|sound)\\([\"'`][^A-Za-z]*([A-Za-z0-9_]+)");
-			lane = if(sound.isEmpty) { "" } { sound[2][1] };
+			lane = case { note.notEmpty } { note[1][1] } { sound.isEmpty } { "" } { sound[2][1] };
 		};
 	};
 	what = what.keep(12);
