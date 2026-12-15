@@ -139,12 +139,13 @@ screen, with the last output lines below it.
 | F2 | fire its paragraph (a `scene` paragraph replaces what plays) |
 | F5 | fire the whole piece: every line plays, tracks not in it stop |
 | Enter, arrows, PgUp/PgDn | edit and move, as a text editor |
-| Ctrl+S | save the piece to the Brick (`*` in the status bar = unsaved) |
+| Shift+F1 or Ctrl+S | save the piece to the Brick (`*` in the status bar = unsaved) |
 | Esc | leave the piece view (asks once if unsaved) |
 | F3, F4 | stop-all, hush |
 
-Lines are coloured: scenes yellow, comments grey, muted (`_`) lines dark
-green.
+The screen is amber, like an old monochrome monitor: scenes are brighter,
+comments and muted (`_`) lines darker, and errors inverse. For colours, set
+`AMBER = 0` at the top of `calc/picoterm.bas` and upload it.
 
 Ideas from Strudel, rustel and Tidal:
 
@@ -202,17 +203,18 @@ computer with rustel.
 | Key (score open) | Does |
 |---|---|
 | F5 (also F1, F2) | play the whole score; while it plays, update it |
-| Ctrl+S | save it to `/mnt/SDCARD/picoterm/pieces/NAME.strudel` |
-| Ctrl+U | mute the lane around the cursor (`$:`, `bass:`), or unmute it |
+| Shift+F1 or Ctrl+S | save it to `/mnt/SDCARD/picoterm/pieces/NAME.strudel` |
+| Shift+F5 or Ctrl+U | mute the lane around the cursor (`$:`, `bass:`), or unmute it |
 | Ctrl+O | solo the lane, or take the solo off |
-| Ctrl+G, Ctrl+L, Ctrl+B | generate: a new score, one like this, the one before (below) |
+| Shift+F2, F3, F4 or Ctrl+G, Ctrl+L, Ctrl+B | generate: a new score, one like this, the one before (below) |
 | F4 hush | stop, letting the tail ring out |
 | F3 stop | stop now |
 
 - The parts of the score that sound light up, as in rustel Studio. When you
   change the text the lights stop until you play it again.
+- Functions, strings, numbers, lane names and comments each have their own shade.
 - Playing doesn't save. A score with an error leaves the last good one playing,
-  and the error shows in red below the score.
+  and the error shows in inverse below the score.
 - `samples("local:")` gives the score the banks in `/mnt/SDCARD/picoterm/samples`.
 - The calc holds 120 lines of 116 plain ASCII characters. A bigger score isn't
   opened, because saving it would cut it short.
@@ -245,10 +247,10 @@ a score is already playing, the new one takes over by itself.
 ```
 gen                          a new score in any style
 gen silk                     styles: silk, broken, half, haze
-gen same                     a new one in the same style        (Ctrl+G)
+gen same                     a new one in the same style        (Shift+F2)
 gen like                     a variation: same kick, key and bass notes,
-                             other chords, pulse and small sounds (Ctrl+L)
-gen back                     the one before                     (Ctrl+B)
+                             other chords, pulse and small sounds (Shift+F3)
+gen back                     the one before                     (Shift+F4)
 gen silk 4821b               this score again: its first line has style and seed
 ```
 
@@ -374,6 +376,11 @@ flash drive, and optionally `OPTION AUTORUN ON` to start it at power-on.
 | PgUp / PgDn | Scroll back through the output (last 200 lines) |
 | Esc | Clear the input |
 | Ctrl+C | Quit picoterm and go back to the MMBasic prompt |
+
+With the PicoCalc's official keyboard firmware (checked in the 1.7 source), hold
+Ctrl for a third of a second before the other key. That firmware reports a key as
+held only after 0.3 s, and MMBasic counts Ctrl from then, so a quick Ctrl+S types
+an `s`. The Shift+F keys have no such delay.
 
 Ctrl+Enter can't be the send key: the PicoCalc keyboard sends it as a plain
 Enter (13).
