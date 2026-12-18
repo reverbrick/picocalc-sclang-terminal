@@ -1,7 +1,8 @@
 // gen: writes new Strudel scores in which the parts make room for each other.
 //   gen                 a new score, in any style
 //   gen silk            styles: silk, broken, half, haze
-//                       with sends, ducking and LFOs on BrickCollider: dub, acid, wonk, steps
+//                       with sends, ducking and LFOs on BrickCollider: dub, acid, wonk, steps,
+//                       garage (also "gen 2step": kick on 1 and 3-and, swung 16ths)
 //   gen song dub        the same with an intro, a build, a drop and a break: F5 plays it through
 //   gen same            a new score in the style of the last one
 //   gen silk 4821b      the same score again (style and seed are in its first line)
@@ -39,9 +40,9 @@ var kicks = (
 );
 var snareAt = (silk: [], broken: [4, 12], half: [8], haze: []);
 var tempos = (silk: [112, 122], broken: [124, 136], half: [84, 100], haze: [96, 116],
-	dub: [116, 122], acid: [126, 134], wonk: [120, 130], steps: [132, 140]);
+	dub: [116, 122], acid: [126, 134], wonk: [120, 130], steps: [132, 140], garage: [128, 134]);
 var rng, nn, num, beats, build, show, parse, current, past = List.new, grid, stepsOf;
-var newStyles, order, bars4, pat, lev, voiced, chordText, make, mixes, plainMix, arrange, buildAny;
+var newStyles, order, bars4, pat, lev, voiced, chordText, make, swung, mixes, plainMix, arrange, buildAny;
 
 // our own random numbers, so that a seed gives the same score everywhere
 rng = { |seed|
@@ -266,12 +267,13 @@ build = { |style, seed, like, cps, roll|
 
 // ---------------------------------------------------------------- styles for the mixer
 // Notes that overlap cost the Brick most, and too many are dropouts. So chords have
-// three notes and the bed two. dub, acid, wonk and steps leave the delay and reverb to BrickCollider's bc_score: the
+// three notes and the bed two. dub, acid, wonk, steps and garage leave the delay and reverb to BrickCollider's bc_score: the
 // score has the sends, the ducking and the LFOs in its "// mix" lines. Each lane has random
 // numbers of its own, so that one can be written anew without the others.
-newStyles = [\dub, \acid, \wonk, \steps];
+newStyles = [\dub, \acid, \wonk, \steps, \garage];
 order = (dub: [\kick, \bass, \chord, \hats, \rim, \air, \bed], acid: [\kick, \clap, \bass, \acid, \hats, \dust, \air, \bed],
-	wonk: [\kick, \clap, \bass, \arp, \vox, \hats, \dust, \bed], steps: [\kick, \snare, \bass, \breaks, \chord, \arp, \air, \bed]);
+	wonk: [\kick, \clap, \bass, \arp, \vox, \hats, \dust, \bed], steps: [\kick, \snare, \bass, \breaks, \chord, \arp, \air, \bed],
+	garage: [\kick, \clap, \rim, \bass, \chord, \vox, \hats, \air, \bed]);
 bars4 = (dub: [0, 4, 8, 12], acid: [0, 4, 8, 12]);
 pat = { |steps, word| beats.((0..15).collect { |i| if(steps.includes(i)) { if(word.isFunction) { word.(i) } { word } } { "~" } }) };
 lev = { |f| beats.((0..15).collect { |i| num.(f.(i)) }) };
@@ -299,12 +301,14 @@ make = { |style, seed, like, cps, roll|
 	var plan = role.(\plan, true), modeName, scale, root, kick, snare, low, kickNote, bassNote, roots, untilKick, afterKick, bass, dur, line, free, soft, r, x, y, q;
 	modeName = plan.from(if(style == \acid) { [\aeolian, \phrygian, \phrygian] } { [\aeolian, \aeolian, \dorian] });
 	scale = scales[modeName]; root = 28 + plan.below(7);
-	low = [\wonk, \steps].includes(style);   // the bass has the sub, the kick is an octave up
+	low = [\wonk, \steps, \garage].includes(style);   // the bass has the sub, the kick is an octave up
 	kickNote = root + if(low) { 12 } { 0 }; bassNote = root + if(low) { 0 } { 12 };
 	roots = plan.from(switch(style, \dub, { [[0, 0, 0, 0], [0, 0, 0, 6], [0, 0, 3, 3]] }, \acid, { [[0, 0, 0, 0], [0, 0, 0, 1], [0, 0, 6, 0]] },
 		{ [[0, 0, 3, 6], [0, 2, 6, 3], [0, 0, 2, 6], [0, 6, 2, 3]] }));
 	r = role.(\kick, true);
-	kick = now.(\kick, bars4[style] ?? { r.from(if(style == \wonk) { [[0, 6, 10], [0, 3, 10], [0, 7, 10], [0, 3, 6, 11], [0, 5, 8, 14]] } { [[0, 10], [0, 3, 10], [0, 7, 10], [0, 6]] }) });
+	kick = now.(\kick, bars4[style] ?? { r.from(switch(style, \wonk, { [[0, 6, 10], [0, 3, 10], [0, 7, 10], [0, 3, 6, 11], [0, 5, 8, 14]] },
+		// 2-step: no kick on the 2nd and 3rd beat
+		\garage, { [[0, 10], [0, 10], [0, 7, 10], [0, 10, 13], [0, 3, 10], [0, 10, 15]] }, { [[0, 10], [0, 3, 10], [0, 7, 10], [0, 6]] })) });
 	snare = now.(if(style == \steps) { \snare } { \clap }, switch(style, \dub, { [] }, \steps, { [8] }, { [4, 12] }));
 	untilKick = (0..15).collect { |i| (1..16).detect { |d| kick.includes((i + d) % 16) } };
 	afterKick = (0..15).collect { |i| (0..15).detect { |d| kick.includes((i - d) % 16) } };
@@ -314,9 +318,10 @@ make = { |style, seed, like, cps, roll|
 	// the bass: never on the kick, over before the next one
 	x = role.(\bass, true);
 	bass = now.(\bass, switch(style, \dub, { x.from([[2, 3, 10, 11], [3, 6, 11], [2, 6, 7, 14], [3, 10, 11], [6, 11, 14]]) }, \acid, { x.from([[2, 6, 10, 14], [2, 6, 10, 13, 14]]) },
-		\steps, { [x.from(free.select { |i| i < 8 })] ++ free.select { |i| i > 10 and: { x.chance(0.35) } } }, { [0, 8].collect { |h| free.select { |i| i >= h and: { i < (h + 8) } and: { x.chance(0.45) } } }.flat }));
+		\steps, { [x.from(free.select { |i| i < 8 })] ++ free.select { |i| i > 10 and: { x.chance(0.35) } } },
+		\garage, { x.from([[2, 3, 6, 11, 14], [3, 6, 11, 13], [2, 7, 11, 14], [3, 5, 9, 14], [1, 6, 11, 14], [2, 5, 13, 14]]).select { |i| free.includes(i) } }, { [0, 8].collect { |h| free.select { |i| i >= h and: { i < (h + 8) } and: { x.chance(0.45) } } }.flat }));
 	if(bass.isEmpty) { bass = [x.from(free)] };
-	dur = bass.collect { |i, n| min(min(if(n + 1 < bass.size) { bass[n + 1] - i } { 16 - i }, untilKick[i]), switch(style, \dub, { 2 }, \acid, { 1 }, \steps, { 6 }, { 3 })) };
+	dur = bass.collect { |i, n| min(min(if(n + 1 < bass.size) { bass[n + 1] - i } { 16 - i }, untilKick[i]), switch(style, \dub, { 2 }, \acid, { 1 }, \steps, { 6 }, \garage, { 2 }, { 3 })) };
 	line = bass.collect { |i, n| if(n > 0 and: { x.chance(0.3) }) { x.from([12, 7, scale[6]]) } { 0 } };
 
 	add.("// " ++ style ++ " " ++ seed ++ if(like > 0) { (like + 96).asAscii } { "" } ++ "  " ++ nn.(root).drop(-1) ++ " " ++ modeName,
@@ -344,16 +349,23 @@ make = { |style, seed, like, cps, roll|
 			"  .lpf(slider(" ++ x.from([260, 320, 380]) ++ ",100,2500,10)).lpq(6)", "  .lpenv(" ++ num.(x.between(1.5, 3), 0.1) ++ ").lpdecay(" ++ num.(x.between(0.07, 0.14)) ++ ").lpsustain(.1)",
 			"  .clip(.9).attack(.003).release(.02)", "  .distort(\"1.5:.45\").gain(slider(.65,0,1,.01)).orbit(2)") },
 		\steps, { add.("  .s(\"triangle\").lpf(slider(240,80,1500,5))", "  .clip(.95).attack(.006).release(.03)", "  .distort(\"" ++ num.(x.between(1.2, 2.4), 0.1) ++ ":.5\")", "  .gain(slider(.5,0,1,.01)).orbit(2)") },
+		\garage, { add.("  .s(\"" ++ x.from(["square", "sawtooth", "triangle"]) ++ "\").fm(" ++ num.(x.between(0.3, 1), 0.1) ++ ").fmh(1)", "  .lpf(slider(" ++ x.from([240, 280, 340]) ++ ",80,2500,10)).lpq(4)",
+			"  .lpenv(" ++ num.(x.between(1.2, 2.4), 0.1) ++ ").lpdecay(" ++ num.(x.between(0.08, 0.14)) ++ ").lpsustain(.2)", "  .clip(.8).attack(.004).release(.02)", "  .distort(\"1.2:.5\").gain(slider(.6,0,1,.01)).orbit(2)") },
 		{ add.("  .s(\"" ++ if(style == \dub) { "triangle" } { "square" } ++ "\").hpf(50)", "  .lpf(slider(" ++ if(style == \dub) { 260 } { 220 } ++ ",80,1200,5))",
 			"  .clip(.85).attack(.004).release(.03)", "  .distort(\"1:.5\").gain(slider(" ++ if(style == \dub) { ".8" } { ".5" } ++ ",0,1,.01)).orbit(2)") });
 
-	if(order[style].includes(\chord)) {
+	if(style == \garage) {
+		r = role.(\chord); x = r.from([[3, 6, 11], [2, 5, 11, 14], [3, 9, 14], [6, 11, 15], [1, 6, 11], [3, 6, 9, 14]]);
+		add.("", "// chord: an organ, off the beat", "chord: note(" ++ chordText.(voiced.(r, root, scale, roots, 53, 79).collect { |c| c.drop(1) }) ++ ")", "  .struct(\"" ++ pat.(x, "x") ++ "\")",
+			"  .s(\"" ++ r.from(["sine", "triangle"]) ++ "\").fm(" ++ num.(r.between(0.8, 2), 0.1) ++ ").fmh(" ++ r.from([2, 2, 3]) ++ ").hpf(250)", "  .lpf(slider(" ++ r.from([900, 1200, 1600]) ++ ",200,6000,10))",
+			"  .decay(" ++ num.(r.between(0.09, 0.16)) ++ ").sustain(0)", "  .gain(slider(.28,0,.6,.01)).orbit(3)");
+	} { if(order[style].includes(\chord)) {
 		r = role.(\chord); x = r.from(if(style == \dub) { [[3, 11], [3, 6, 11], [2, 5, 11], [3, 10], [6, 9, 14]] } { [[2, 5], [3, 13], [6, 12, 14], [2, 7, 13]] });
 		add.("", if(style == \dub) { "// chord: short; the delay on the Brick makes it long" } { "// chord: into the delay" }, "chord: note(" ++ chordText.(voiced.(r, root, scale, roots).collect { |c| c.drop(1) }) ++ ")",
 			"  .struct(\"" ++ pat.(x, "x") ++ "\")", "  .s(\"supersaw\").unison(3).detune(" ++ num.(r.between(0.06, 0.16)) ++ ").hpf(220)",
 			"  .lpf(slider(" ++ r.from([600, 700, 900]) ++ ",200,5000,10)).lpq(" ++ r.from([2, 4, 6]) ++ ")", "  .lpenv(" ++ num.(r.between(1, 2.2), 0.1) ++ ").lpdecay(" ++ num.(r.between(0.06, 0.12)) ++ ").lpsustain(.1)",
 			"  .decay(" ++ num.(r.between(0.12, 0.22)) ++ ").sustain(0)", "  .gain(slider(.28,0,.6,.01)).orbit(3)");
-	};
+	} };
 	if(style == \acid) {
 		r = role.(\acid);
 		x = (0..15).select { |i| r.chance(if(i % 4 == 0) { 0.5 } { 0.8 }) }; if(x.size < 6) { x = (1, 3..15) };
@@ -373,18 +385,25 @@ make = { |style, seed, like, cps, roll|
 		add.("", "// vox: a choir of one", "vox: note(" ++ chordText.(y.collect { |c| c[[1, 3]] }) ++ ")", "  .struct(\"" ++ r.from(["~@6 x@4 ~@6", "~@2 x@3 ~@5 x@3 ~@3", "~@10 x@5 ~"]) ++ "\")",
 			"  .s(\"sawtooth\").vowel(\"<" ++ r.from(["a o e o", "o a o e", "e a a o"]) ++ ">\").hpf(300)", "  .attack(.03).release(.12).vib(5).vibmod(.12)", "  .gain(slider(.15,0,.6,.01)).orbit(4)");
 	};
+	if(style == \garage) {
+		r = role.(\vox); y = voiced.(r, root, scale, roots, 57, 81);
+		add.("", "// vox: cut short, up an octave at the end", "vox: note(" ++ chordText.(y.collect { |c| c[[1, 3]] }) ++ ")", "  .struct(\"" ++ pat.(r.from([[7, 9], [2, 3, 13], [6, 7, 14], [5, 9, 11], [1, 3, 14]]), "x") ++ "\")",
+			"  .add(note(\"<0 0 0 [0@3 12]>\"))", "  .s(\"sawtooth\").vowel(\"<" ++ r.from(["a o e o", "o a o e", "e a a o"]) ++ ">\").hpf(350)", "  .clip(.8).attack(.008).release(.04)", "  .gain(slider(.22,0,.6,.01)).orbit(4)");
+	};
 	if(style == \steps) {
 		r = role.(\breaks); x = r.from(["breaks165", "breaks125", "breaks152"]);
 		y = (0..7).collect { |i| if(r.chance(0.35)) { r.below(8) } { i } }; y = y.collect { |v, i| if(i % 2 == 1 and: { r.chance(0.25) }) { "[" ++ v ++ " " ++ v ++ "]" } { v.asString } };
 		add.("", "// breaks: cut in 8, without its lows", "breaks: s(\"" ++ x ++ "\").slice(8, \"" ++ y.join(" ") ++ "\")", "  .hpf(slider(400,100,4000,10)).clip(1).release(.01)", "  .gain(slider(.25,0,1,.01)).orbit(6)");
 	};
 	if(order[style].includes(\hats)) {
-		r = role.(\hats); x = if(style == \wonk) { (0..15).select { |i| i % 4 == 2 or: { r.chance(0.35) } } } { [2, 6, 10, 14] };
+		r = role.(\hats); x = if([\wonk, \garage].includes(style)) { (0..15).select { |i| i % 4 == 2 or: { r.chance(0.35) } } } { [2, 6, 10, 14] };
 		add.("", "hats: s(\"" ++ pat.(x, "white") ++ "\").hpf(" ++ r.from([6500, 7500, 8500]) ++ ")", "  .decay(" ++ num.(r.between(0.04, 0.08)) ++ ").sustain(0)" ++ if(style == \wonk) { ".late(\"[0 .014]*8\")" } { "" },
-			"  .gain(\"" ++ lev.({ |i| if(x.includes(i)) { if(i % 4 == 2) { 0.14 } { 0.07 } } { 0 } }) ++ "\")", "  .postgain(slider(.7,0,1.5,.01)).orbit(6)");
+			"  .gain(\"" ++ lev.({ |i| if(x.includes(i)) { if(i % 4 == 2) { if(style == \garage) { 0.22 } { 0.14 } } { if(style == \garage) { 0.1 } { 0.07 } } } { 0 } }) ++ "\")", "  .postgain(slider(.7,0,1.5,.01)).orbit(6)");
 	};
 	[\rim, \dust].do { |n| if(order[style].includes(n)) {
 		r = role.(n); y = free.reject { |i| bass.includes(i) }; if(y.isEmpty) { y = free };
+		// small snare hits on the 16ths that swing
+		if(style == \garage and: { y.any(_.odd) }) { y = y.select(_.odd) };
 		x = y.select { r.chance(0.35) }; while { x.size < min(2, y.size) } { x = (x ++ [r.from(y)]).asSet.asArray.sort }; x = x.keep(if(n == \rim) { 3 } { 5 }).collect { |i| [i, r.from(if(n == \rim) { [["rs", 0.25], ["click", 0.6], ["tink:3", 3], ["perc", 0.4]] } { small })] };
 		add.("", n ++ ": s(\"" ++ pat.(x.collect(_[0]), { |i| x.detect { |d| d[0] == i }[1][0] }) ++ "\")", "  .hpf(900).decay(" ++ num.(r.between(0.04, 0.08)) ++ ").sustain(0)", "  .pan(\"<.4 .6 .45 .55>\")",
 			"  .gain(\"" ++ lev.({ |i| x.detect { |d| d[0] == i } !? { |d| d[1][1] } ? 0 }) ++ "\")", "  .postgain(slider(.45,0,1.5,.01)).orbit(6)");
@@ -397,14 +416,23 @@ make = { |style, seed, like, cps, roll|
 	r = role.(\bed);
 	add.("", "bed: note(" ++ chordText.(voiced.(r, root, scale, roots).collect { |c| c[[0, 2]] }) ++ ")", "  .s(\"supersaw\").unison(3).detune(" ++ num.(r.between(0.08, 0.18)) ++ ").hpf(220)", "  .lpf(slider(" ++ r.from([400, 500, 600]) ++ ",200,4000,10))",
 		"  .attack(" ++ num.(r.between(0.2, 0.6), 0.1) ++ ").release(" ++ num.(r.between(0.2, 0.4), 0.1) ++ ")", "  .gain(slider(" ++ if(style == \dub) { ".07" } { ".08" } ++ ",0,.2,.005)).orbit(4)");
-	out.asArray
+	if(style == \garage) { swung.(out.asArray) } { out.asArray }
+};
+// One number for the swing of the whole score: each second 16th comes later, .2 by a fifth of a
+// 16th. The clap is on the beat and the bed is long, so they don't need it
+swung = { |lines|
+	var n = lines.indexOfEqual("samples(\"local:\")") + 1;
+	~rsLanes.parseLanes(lines).reverse.do { |x|
+		if(["clap", "bed"].includesEqual(x[\name]).not) { lines = lines.insert(x[\last] + 1, "  .swingBy(swing,8)") } };
+	lines.keep(n) ++ ["// swing: 0 straight, .2 garage, .33 triplets", "const swing = .2"] ++ lines.drop(n)
 };
 // the mixer for each style: sends, a little ducking, the delay, one slow LFO
 mixes = (
 	dub: ["synth_fx .6 perc_fx .35 synth_duck .2", "delay_time d8th delay_fb .6 delay_tone .4 delay_mix .5", "reverb .4 rev_size .8", "mod1_dest delay_tone mod1_shape drift mod1_rate .08 mod1_depth .3"],
 	acid: ["synth_fx .3 perc_fx .25 synth_drive .15 synth .6", "synth_duck .2 delay_time d8th delay_fb .4", "reverb .25 rev_size .5", "mod1_dest synth_fx mod1_shape sine mod1_rate .06 mod1_depth .2"],
 	wonk: ["synth_fx .4 perc_fx .25 bass_drive .15 bass .6", "synth_duck .25 delay_time 8th delay_fb .35", "reverb .3 rev_size .55", "mod1_dest synth_filt mod1_shape drift mod1_rate .1 mod1_depth -.15"],
-	steps: ["synth_fx .5 perc_fx .3 bass_drive .1 bass .6", "synth_duck .2 perc_duck .15 delay_time d4th delay_fb .5", "reverb .35 rev_size .75", "mod1_dest perc_filt mod1_shape drift mod1_rate .1 mod1_depth .15"]
+	steps: ["synth_fx .5 perc_fx .3 bass_drive .1 bass .6", "synth_duck .2 perc_duck .15 delay_time d4th delay_fb .5", "reverb .35 rev_size .75", "mod1_dest perc_filt mod1_shape drift mod1_rate .1 mod1_depth .15"],
+	garage: ["synth_fx .35 perc_fx .25 bass_drive .1 bass .6", "synth_duck .15 delay_time d8th delay_fb .35", "reverb .3 rev_size .5", "mod1_dest synth_filt mod1_shape drift mod1_rate .1 mod1_depth .12"]
 );
 plainMix = ["synth_fx .3 perc_fx .2 reverb .3 rev_size .7", "delay_time d8th delay_fb .4"];
 // a song for the lanes of a score: an intro, a build without bass, the drop, a break
@@ -531,6 +559,7 @@ show = { |g|
 };
 ~gen = { |words|
 	var w = (words ? []).collect(_.asString), style, id, g, song = false;
+	w = w.collect { |x| if(["2step", "2-step", "twostep", "ukg"].includesEqual(x)) { "garage" } { x } };
 	case
 	{ ~rsShow.isNil } { "ERROR: gen needs rustel.scd".postln; "error" }
 	{ w[0] == "back" } {

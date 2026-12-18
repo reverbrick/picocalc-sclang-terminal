@@ -439,7 +439,8 @@ help = (
 		"gen song dub    write a whole track",
 		"tempo 120       change the speed",
 		"hush            stop everything (F4)",
-		"Esc leaves a score, Ctrl+S saves it",
+		"Esc: from a score to this line and back",
+		"close: leave it    Ctrl+S: save it",
 		"More: help gen, help keys, help mix,",
 		"      help mini"
 	],
@@ -451,17 +452,19 @@ help = (
 		"gen like        a variation",
 		"gen back        the one before",
 		"Styles: silk broken half haze",
-		"        dub acid wonk steps"
+		"        dub acid wonk steps",
+		"        garage (or 2step: it swings)"
 	],
 	keys: [
 		"In a score:",
 		"F5        play, or update",
-		"F4        stop       Esc     leave",
+		"F4        stop       Esc  command line",
 		"Ctrl+S    save       Ctrl+Z  undo",
 		"Shift+F2  new one, same style",
 		"Shift+F3  variation",
 		"Shift+F4  the one before",
-		"Shift+F5  mute the lane",
+		"Alt+1     mute lane 1 on the bar",
+		"Ctrl+1    the same, at once",
 		"Ctrl+D    write the lane anew",
 		"Ctrl+Q W E R  scene A B C D",
 		"Ctrl+P N  version before, after",

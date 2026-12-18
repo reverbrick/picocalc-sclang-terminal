@@ -3,7 +3,7 @@
 ' mainboard USB-C (CH340 -> COM1 GP0/GP1); see PROTOCOL.md for framing.
 OPTION EXPLICIT
 OPTION DEFAULT INTEGER
-CONST VER$ = "0.15.0"
+CONST VER$ = "0.16.1"
 ' 1 = like an amber monitor, 0 = colours
 CONST AMBER = 1
 CONST COLS = 40, FH = 12
@@ -15,7 +15,7 @@ CONST K_F1 = 145, K_F2 = 146, K_F3 = 147, K_F4 = 148, K_F5 = 149
 ' Shift+F1 to F5. MMBasic only sees Ctrl 0.3 s after it's pressed, Shift at once
 CONST K_F6 = 150, K_F7 = 151, K_F8 = 152, K_F9 = 153, K_F10 = 154
 ' combinations, only with our keyboard firmware (1.F). K_P... come before a digit:
-' mute and solo lane n, hold key n pressed and released, Shift+Left (1), Right (2)
+' mute and solo lane n, Ctrl+n pressed (mute at once) and released, Shift+Left (1), Right (2)
 CONST K_CENT = 155, K_CLT = 156, K_CRT = 157, K_CUP = 158, K_CDN = 159, K_ALT = 139
 CONST K_PMUTE = 138, K_PSOLO = 140, K_PDOWN = 141, K_PUP = 142, K_PSHIFT = 143
 CONST RS = 30, US = 31
@@ -51,8 +51,13 @@ DIM OC(OMAX - 1)
 DIM SHOWN(ORMAX - 1)
 ' screen layout: normal (output above input) or piece view (editor above output)
 DIM OTOP = 1, OROWS = 18, SEPROW = 19, ITOP = 20, IROWS = 6
-' piece view: the input buffer holds the piece; PMOD = unsaved changes
-DIM PIECE = 0, PMOD = 0, PFIRST = 0, PESC = 0, PGEN = 0
+' piece view: the input buffer holds the piece; PMOD = unsaved changes. Below the output
+' is a command line, PROW: Q$ = its text, QC = its cursor, QON = it has the keys,
+' QW = the last Enter only warned
+CONST PROW = 25
+DIM Q$ LENGTH LW
+DIM QC = 0, QON = 0, QW = 0, QDIRTY = 0
+DIM PIECE = 0, PMOD = 0, PFIRST = 0, PGEN = 0
 DIM PNAME$ = ""
 DIM OCNT = 0, SCRB = 0, ODIRTY = 0, ODT = 0, INERR = 0
 ' input buffer
@@ -67,10 +72,8 @@ DIM TR$(TMX - 1) LENGTH 250
 ' IALL = draw every row
 DIM RW$(TMX - 1) LENGTH 122
 DIM CROW = 0, IALL = 1
-' PFX: first half of a combination; HELD(n) = 1 while a hold key mutes lane n
-' (2 if the lane had the solo mark, 3 if it was muted),
-' HPM: PMOD to go back to when the last one is let go
-DIM PFX = 0, HELD(9), HPM = 0
+' PFX: first half of a combination
+DIM PFX = 0
 ' Ctrl+K was pressed: the next scene key stores
 DIM SCK = 0
 ' undo: record n says that UM(n) lines at UJ(n) stand where UK(n) lines were, kept
@@ -130,6 +133,7 @@ DO
     ENDIF
     ' full redraws wait for a pause, so a piece arriving line by line draws once
     IF IDIRTY = 1 OR (IDIRTY = 2 AND TIMER - LASTIN > 60) THEN DrawInput
+    IF QDIRTY THEN DrawPrompt
     IF HN > 0 THEN ExpireLights
     IF SDIRTY THEN DrawStatus
     IF LPEND THEN
@@ -186,7 +190,11 @@ SUB HandleFrame(f$)
     CASE "X"
       ClearOut
     CASE "E"
-      IF PIECE = 0 THEN ClearInput : L$(0) = LEFT$(p$, LW - 4) : CC = LEN(L$(0))
+      IF PIECE THEN
+        Q$ = LEFT$(p$, LW - 4) : QC = LEN(Q$) : PromptOn 1
+      ELSE
+        ClearInput : L$(0) = LEFT$(p$, LW - 4) : CC = LEN(L$(0))
+      ENDIF
     CASE "G"
       IF PIECE = 0 AND LCNT < LMAX THEN
         LCNT = LCNT + 1 : CL = LCNT - 1 : L$(CL) = LEFT$(p$, LW - 4) : CC = LEN(L$(CL)) : IDIRTY = 2
@@ -196,7 +204,7 @@ SUB HandleFrame(f$)
       ' a piece: P name, then one L frame per line
       IF PIECE = 0 THEN SetLayout 1
       ClearInput : PNAME$ = LEFT$(p$, 20) : PMOD = 0 : PFIRST = 1 : SDIRTY = 1
-      DrawSep
+      PromptOn 0
     CASE "L"
       IF PFIRST THEN
         L$(0) = LEFT$(p$, LW - 4) : PFIRST = 0
@@ -237,7 +245,7 @@ SUB HandleFrame(f$)
     CASE "A"
       ' lines added to the open piece (keep)
       IF PIECE AND LCNT < LMAX THEN
-        L$(LCNT) = LEFT$(p$, LW - 4) : LCNT = LCNT + 1 : IDIRTY = 2 : HPM = 1
+        L$(LCNT) = LEFT$(p$, LW - 4) : LCNT = LCNT + 1 : IDIRTY = 2
         IF PMOD = 0 THEN PMOD = 1 : SDIRTY = 1
       ENDIF
   END SELECT
@@ -270,6 +278,9 @@ SUB HandleKey(c)
     IF c >= 49 AND c <= 57 THEN Combo f, c - 48 : EXIT SUB
   ENDIF
   IF c = K_ALT THEN EXIT SUB
+  IF QON THEN
+    IF PromptKey(c) THEN EXIT SUB
+  ENDIF
   IF c = 9 OR NUMM THEN
     IF NumKey(c) THEN EXIT SUB
   ENDIF
@@ -319,11 +330,9 @@ SUB HandleKey(c)
         HistMove 1
       ENDIF
     CASE K_PGUP
-      SCRB = MIN(SCRB + OROWS - 2, MAX(0, MIN(OCNT, OMAX) - OROWS))
-      ODIRTY = 1 : ODT = TIMER : SDIRTY = 1
+      ScrollOut 1
     CASE K_PGDN
-      SCRB = MAX(0, SCRB - (OROWS - 2))
-      ODIRTY = 1 : ODT = TIMER : SDIRTY = 1
+      ScrollOut -1
     CASE 26
       Undo
     CASE K_CENT
@@ -347,50 +356,38 @@ SUB HandleKey(c)
   END SELECT
 END SUB
 
+' the output one page back (d = 1) or on (-1)
+SUB ScrollOut(d)
+  SCRB = MAX(0, MIN(SCRB + d * (OROWS - 2), MAX(0, MIN(OCNT, OMAX) - OROWS)))
+  ODIRTY = 1 : ODT = TIMER : SDIRTY = 1
+END SUB
+
 ' f = K_P..., d = 1 to 9
 SUB Combo(f, d)
-  LOCAL j, m, a$
+  LOCAL j
+  IF f = K_PUP THEN EXIT SUB
   IF f = K_PSHIFT THEN
-    IF NUMM THEN NumOff
-    IF d = 1 THEN CC = 0 ELSE CC = LEN(L$(CL))
-    IDIRTY = MAX(IDIRTY, 1)
+    IF QON THEN
+      IF d = 1 THEN QC = 0 ELSE QC = LEN(Q$)
+      QDIRTY = 1
+    ELSE
+      IF NUMM THEN NumOff
+      IF d = 1 THEN CC = 0 ELSE CC = LEN(L$(CL))
+      IDIRTY = MAX(IDIRTY, 1)
+    ENDIF
     EXIT SUB
   ENDIF
   IF IsScore() = 0 THEN EXIT SUB
-  IF f = K_PUP THEN
-    IF HELD(d) = 0 THEN EXIT SUB
-    a$ = ""
-    IF HELD(d) = 2 THEN a$ = "S"
-    IF HELD(d) = 3 THEN a$ = "_"
-    HELD(d) = 0
-  ENDIF
   j = LaneN(d)
-  IF j < 0 THEN
-    IF f <> K_PUP THEN AddOut "no lane " + STR$(d), C_WARN
-    EXIT SUB
-  ENDIF
+  IF j < 0 THEN AddOut "no lane " + STR$(d), C_WARN : EXIT SUB
   SELECT CASE f
     CASE K_PMUTE
-      MarkAt j, "_"
+      MarkAt j, "_", "live"
     CASE K_PSOLO
-      MarkAt j, "S"
+      MarkAt j, "S", "live"
     CASE K_PDOWN
-      ' an already muted lane plays while the key is down
-      IF HELD(d) THEN EXIT SUB
-      m = HPM
-      IF HeldAny() = 0 THEN m = PMOD
-      HELD(d) = 1
-      IF LaneMark$(j) = "S" THEN HELD(d) = 2
-      IF LaneMark$(j) = "_" THEN HELD(d) = 3
-      IF HELD(d) = 3 THEN SetMark j, "", 0 ELSE SetMark j, "_", 0
-      HPM = m
-      IF LIVE THEN SendScore "hold"
-    CASE K_PUP
-      m = HPM
-      SetMark j, a$, 0
-      HPM = m
-      IF HeldAny() = 0 AND HPM = 0 THEN PMOD = 0 : SDIRTY = 1
-      IF LIVE THEN SendScore "hold"
+      ' like Alt+n, without waiting for the bar
+      MarkAt j, "_", "hold"
   END SELECT
 END SUB
 
@@ -402,14 +399,6 @@ FUNCTION LaneMark$(j)
   LOOP
   IF LaneLabel(j, c) > 1 THEN LaneMark$ = MID$(L$(j), c + 1, 1)
   IF LaneMark$ <> "_" AND LaneMark$ <> "S" THEN LaneMark$ = ""
-END FUNCTION
-
-FUNCTION HeldAny()
-  LOCAL n
-  HeldAny = 0
-  FOR n = 1 TO 9
-    IF HELD(n) THEN HeldAny = 1
-  NEXT
 END FUNCTION
 
 ' the line of the n-th lane, -1 if there is none
@@ -546,7 +535,6 @@ SUB ClearInput
   FOR j = 0 TO LCNT - 1 : L$(j) = "" : NEXT
   LCNT = 1 : CL = 0 : CC = 0 : ITOPL = 0 : HPOS = HCNT : IDIRTY = 2
   LIVE = 0 : LPEND = 0 : HLOK = 0 : HN = 0 : IALL = 1 : UCNT = 0 : UUSED = 0 : RN = 0 : SCK = 0
-  FOR j = 1 TO 9 : HELD(j) = 0 : NEXT
   IF NUMM THEN NumOff
 END SUB
 
@@ -664,7 +652,7 @@ END FUNCTION
 ' the first number on line j that ends after column f; note names (c4), track
 ' names (d1) and comments don't count
 FUNCTION FindNum(j, f)
-  LOCAL p, q, n, a$, b$
+  LOCAL p, q, n, dt, a$, b$
   FindNum = 0
   IF LEFT$(L$(j), 2) = "//" THEN EXIT FUNCTION
   n = LEN(L$(j)) : p = 1
@@ -674,7 +662,14 @@ FUNCTION FindNum(j, f)
       DO WHILE IsDig(MID$(L$(j), q + 1, 1))
         q = q + 1
       LOOP
-      IF MID$(L$(j), q + 1, 1) = "." AND IsDig(MID$(L$(j), q + 2, 1)) THEN
+      ' ".2" is a number too
+      dt = 0
+      IF p > 1 THEN
+        IF MID$(L$(j), p - 1, 1) = "." THEN dt = 1
+      ENDIF
+      IF dt THEN
+        p = p - 1
+      ELSEIF MID$(L$(j), q + 1, 1) = "." AND IsDig(MID$(L$(j), q + 2, 1)) THEN
         q = q + 2
         DO WHILE IsDig(MID$(L$(j), q + 1, 1))
           q = q + 1
@@ -779,7 +774,6 @@ END SUB
 ' Keys of the piece view; returns 1 if the key was handled here.
 FUNCTION PieceKey(c)
   PieceKey = 1
-  IF c <> 27 THEN PESC = 0
   IF c <> PGEN THEN PGEN = 0
   IF c <> 17 AND c <> 23 AND c <> 5 AND c <> 18 THEN SCK = 0
   SELECT CASE c
@@ -822,11 +816,7 @@ FUNCTION PieceKey(c)
     CASE 2, K_F9
       AskGen c, "gen back"
     CASE 27
-      IF PMOD AND PESC = 0 THEN
-        AddOut "unsaved: Shift+F1 saves, Esc leaves", C_WARN : PESC = 1
-      ELSE
-        LeavePiece
-      ENDIF
+      PromptOn 1
     CASE K_UP
       IF CL > 0 THEN CL = CL - 1 : CC = MIN(CC, LEN(L$(CL))) : IDIRTY = 2
     CASE K_DN
@@ -856,7 +846,7 @@ SUB AskGen(c, g$)
 END SUB
 
 SUB Touched
-  HLOK = 0 : HPM = 1
+  HLOK = 0
   IF HN > 0 THEN HN = 0 : IDIRTY = 2 : IALL = 1
   IF PMOD = 0 THEN PMOD = 1 : SDIRTY = 1
 END SUB
@@ -900,7 +890,6 @@ SUB SetSlider(a$)
   FOR m = 0 TO HN - 1
     IF HL(m) = j AND HC(m) > c THEN HC(m) = HC(m) + d
   NEXT
-  HPM = 1
   IF PMOD = 0 THEN PMOD = 1 : SDIRTY = 1
   IF IDIRTY = 0 AND j >= ITOPL AND j < ITOPL + IROWS THEN
     DrawRow j
@@ -940,13 +929,13 @@ SUB MarkLane(m$)
     IF n > 0 OR j = 0 THEN EXIT DO
     j = j - 1
   LOOP
-  IF n = 0 THEN AddOut "no lane here ($: or name:)", C_WARN ELSE MarkAt j, m$
+  IF n = 0 THEN AddOut "no lane here ($: or name:)", C_WARN ELSE MarkAt j, m$, "live"
 END SUB
 
-' the same for the lane that starts on line j
-SUB MarkAt(j, m$)
+' the same for the lane that starts on line j; k$: see SendScore
+SUB MarkAt(j, m$, k$)
   IF LaneMark$(j) = m$ THEN SetMark j, "", 5 ELSE SetMark j, m$, 5
-  IF LIVE THEN SendScore "live"
+  IF LIVE THEN SendScore k$
 END SUB
 
 ' give the lane on line j the mark "_", "S" or none; g: see UndoMark, 0 = no undo
@@ -1061,7 +1050,6 @@ END SUB
 
 SUB Undo
   LOCAL n, g, snd
-  IF HeldAny() THEN EXIT SUB
   IF UCNT = 0 THEN AddOut "nothing to undo", C_WARN : EXIT SUB
   IF NUMM THEN NumOff
   DO
@@ -1103,7 +1091,6 @@ END SUB
 SUB AskBrick(a$, b$)
   LOCAL j
   IF IsScore() = 0 THEN EXIT SUB
-  IF HeldAny() THEN EXIT SUB
   PRINT CHR$(RS); "C"; a$; " "; PNAME$; " "; b$;
   FOR j = 0 TO LCNT - 1 : PRINT CHR$(10); L$(j); : NEXT
   PRINT CHR$(US);
@@ -1113,7 +1100,7 @@ SUB SetLayout(m)
   LOCAL r
   PIECE = m
   IF m THEN
-    ITOP = 1 : IROWS = 19 : SEPROW = 20 : OTOP = 21 : OROWS = 5 : BLOCKMODE = 1
+    ITOP = 1 : IROWS = 17 : SEPROW = 18 : OTOP = 19 : OROWS = 6 : BLOCKMODE = 1 : QDIRTY = 1
   ELSE
     OTOP = 1 : OROWS = 18 : SEPROW = 19 : ITOP = 20 : IROWS = 6 : BLOCKMODE = 0
   ENDIF
@@ -1124,7 +1111,7 @@ SUB SetLayout(m)
 END SUB
 
 SUB LeavePiece
-  ClearInput : PNAME$ = "" : PMOD = 0 : PESC = 0
+  ClearInput : PNAME$ = "" : PMOD = 0 : Q$ = "" : QC = 0 : QON = 0
   SetLayout 0
 END SUB
 
@@ -1195,7 +1182,7 @@ SUB SavePiece
   PRINT CHR$(RS); "W"; PNAME$;
   FOR j = 0 TO LCNT - 1 : PRINT CHR$(10); L$(j); : NEXT
   PRINT CHR$(US);
-  PMOD = 0 : HPM = HeldAny() : SDIRTY = 1
+  PMOD = 0 : SDIRTY = 1
 END SUB
 
 ' ---------------------------------------------------------------- history
@@ -1206,6 +1193,11 @@ SUB HistPush
     IF LEN(s$) + LEN(L$(j)) > 253 THEN EXIT SUB
     s$ = s$ + CHR$(10) + L$(j)
   NEXT
+  HistAdd s$
+END SUB
+
+SUB HistAdd(s$)
+  LOCAL j
   IF HCNT > 0 THEN
     IF H$(HCNT - 1) = s$ THEN HPOS = HCNT : EXIT SUB
   ENDIF
@@ -1232,6 +1224,107 @@ SUB HistMove(d)
     L$(LCNT - 1) = s$
   ENDIF
   CL = LCNT - 1 : CC = LEN(L$(CL)) : ITOPL = 0 : IDIRTY = 2
+END SUB
+
+' ---------------------------------------------------------------- command line
+' Esc goes from the score or piece to the command line below it, and back
+SUB PromptOn(m)
+  IF NUMM THEN NumOff
+  QON = m : QW = 0 : QDIRTY = 1 : HPOS = HCNT
+  IDIRTY = MAX(IDIRTY, 1)
+  DrawSep
+END SUB
+
+' Keys of the command line; returns 1 if the key was handled here. The others (F keys,
+' Ctrl+S, scenes, ...) do the same as in the score.
+FUNCTION PromptKey(c)
+  PromptKey = 1
+  IF c <> 13 AND c <> K_CENT THEN QW = 0
+  SELECT CASE c
+    CASE 27
+      PromptOn 0
+    CASE 9
+      ' back to the score, on to its next number
+      PromptOn 0 : PromptKey = 0
+    CASE 13, K_CENT
+      PromptSend
+    CASE 8
+      IF QC > 0 THEN Q$ = LEFT$(Q$, QC - 1) + MID$(Q$, QC + 1) : QC = QC - 1
+    CASE 127
+      Q$ = LEFT$(Q$, QC) + MID$(Q$, QC + 2)
+    CASE K_LT
+      QC = MAX(0, QC - 1)
+    CASE K_RT
+      QC = MIN(LEN(Q$), QC + 1)
+    CASE K_CLT
+      DO WHILE QC > 0
+        QC = QC - 1
+        IF QC = 0 THEN EXIT DO
+        IF MID$(Q$, QC, 1) = " " AND MID$(Q$, QC + 1, 1) <> " " THEN EXIT DO
+      LOOP
+    CASE K_CRT
+      DO WHILE QC < LEN(Q$)
+        QC = QC + 1
+        IF MID$(Q$, QC, 1) = " " AND MID$(Q$, QC + 1, 1) <> " " THEN EXIT DO
+      LOOP
+    CASE K_HOME
+      QC = 0
+    CASE K_END
+      QC = LEN(Q$)
+    CASE K_UP
+      PromptHist -1
+    CASE K_DN
+      PromptHist 1
+    CASE K_PGUP
+      ScrollOut 1
+    CASE K_PGDN
+      ScrollOut -1
+    CASE 32 TO 126
+      IF LEN(Q$) < LW - 4 THEN Q$ = LEFT$(Q$, QC) + CHR$(c) + MID$(Q$, QC + 1) : QC = QC + 1
+    CASE ELSE
+      PromptKey = 0
+  END SELECT
+  QDIRTY = 1
+END FUNCTION
+
+' earlier commands; blocks of several lines don't fit here
+SUB PromptHist(d)
+  LOCAL p
+  p = HPOS
+  DO
+    p = p + d
+    IF p < 0 OR p > HCNT THEN EXIT SUB
+    IF p = HCNT THEN EXIT DO
+    IF INSTR(H$(p), CHR$(10)) = 0 AND LEN(H$(p)) <= LW - 4 THEN EXIT DO
+  LOOP
+  HPOS = p
+  IF p = HCNT THEN Q$ = "" ELSE Q$ = H$(p)
+  QC = LEN(Q$)
+END SUB
+
+SUB PromptSend
+  LOCAL a$, b$
+  a$ = Q$
+  DO WHILE LEFT$(a$, 1) = " "
+    a$ = MID$(a$, 2)
+  LOOP
+  DO WHILE RIGHT$(a$, 1) = " "
+    a$ = LEFT$(a$, LEN(a$) - 1)
+  LOOP
+  IF a$ = "" THEN EXIT SUB
+  b$ = FIELD$(a$, 1, " ")
+  ' these take the score off the screen
+  IF PMOD AND QW = 0 AND (a$ = "close" OR b$ = "open" OR b$ = "gen") THEN
+    AddOut "unsaved: Shift+F1 saves, Enter goes on", C_WARN : QW = 1
+    EXIT SUB
+  ENDIF
+  QW = 0
+  IF a$ = "close" THEN LeavePiece : EXIT SUB
+  ' after these, changes in the score must not start it again
+  IF a$ = CMD_HUSH$ OR a$ = CMD_STOP$ THEN LIVE = 0 : LPEND = 0
+  SendCode a$
+  HistAdd a$
+  Q$ = "" : QC = 0 : HPOS = HCNT
 END SUB
 
 ' ---------------------------------------------------------------- sending
@@ -1354,10 +1447,27 @@ END SUB
 
 SUB DrawSep
   LOCAL s$
-  IF PIECE THEN s$ = "F1 line F2 para F5 all F4 hush sF1 save" ELSE s$ = "F1 blk F2 run F3 stop F4 hush F5 clr"
-  IF PIECE AND IsScore() THEN s$ = "F5play F4hush sF1save ^Zundo ^Ddice"
+  IF PIECE THEN s$ = "F1line F2para F5all sF1save Esc shell" ELSE s$ = "F1 blk F2 run F3 stop F4 hush F5 clr"
+  IF PIECE AND IsScore() THEN s$ = "F5play F4hush sF1save ^Zundo Esc shell"
+  IF QON THEN s$ = "Enter runs  up: earlier  Esc: score"
   IF NUMM THEN s$ = "NUM arrows change, Tab next, Esc done"
   TEXT 0, SEPROW * FH, LEFT$(s$ + SPACE$(COLS), COLS), "LT", 1, 1, C_DIM, C_SEP
+END SUB
+
+SUB DrawPrompt
+  LOCAL off, s$, c$
+  QDIRTY = 0
+  IF PIECE = 0 THEN EXIT SUB
+  IF QON AND QC >= IW THEN off = QC - IW + 1
+  s$ = MID$(Q$, off + 1, IW)
+  IF QON THEN
+    TEXT 0, PROW * FH, "> " + s$ + SPACE$(IW - LEN(s$)), "LT", 1, 1, C_IN, C_BG
+    c$ = MID$(Q$, QC + 1, 1)
+    IF c$ = "" THEN c$ = " "
+    TEXT (2 + QC - off) * 8, PROW * FH, c$, "LT", 1, 1, C_BG, C_CUR
+  ELSE
+    TEXT 0, PROW * FH, "> " + s$ + SPACE$(IW - LEN(s$)), "LT", 1, 1, C_MUTE, C_BG
+  ENDIF
 END SUB
 
 SUB DrawRow(j)
@@ -1455,6 +1565,7 @@ END FUNCTION
 
 SUB DrawCursor
   LOCAL y, off, s$
+  IF QON THEN EXIT SUB
   y = (ITOP + CL - ITOPL) * FH : off = RowOff(CL)
   IF NUMM THEN
     TEXT (2 + NS - off) * 8, y, MID$(L$(CL), NS + 1, NN), "LT", 1, 1, C_BG, C_WARN

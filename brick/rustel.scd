@@ -45,7 +45,7 @@ var song, pollSong, moveTo, sliderNames, setSlider, writeSliders, literal, shown
 // sliders that a song moves: number of the `slider(` in the text -> the value rustel has.
 // grabbed: those moved by hand since the song started
 var moved = Dictionary.new, grabbed = Set.new;
-// hold keys: lanes muted by command, without a new text. sentWant: the lanes that the
+// Ctrl+1 to 9: lanes muted by command, without a new text. sentWant: the lanes that the
 // marks of the last text let play, ids: rustel's number of each lane
 var held = Set.new, sentWant, ids, holdFast, sameText, nIn, routes, route;
 // the mixer settings in the score: mix: what ~rsSong.parseMix found, name: the score's,
@@ -89,11 +89,12 @@ playText = { |lines, how|
 	same = running and: { plan.notNil } and: { cyc.notNil } and: { new.every { |l| l[\last].notNil } }
 		and: { new.collect(_[\name]).asArray == lanes.collect(_[\name]).asArray };
 	if(same) {
-		old = plan;
+		// lanes muted by command are silent already, and stay so until the new text has them
+		old = plan.collect { |p, i| if(held.includes(i)) { [false, []] } { p } };
 		// rustel needs `ahead` seconds to take a new text
 		if(how != \hold) { bar = (cyc + (ahead * seenCps)).ceil.asInteger };
 		// a played text with other marks starts at once, unless it is what we wait for
-		if(how == \play and: { song.isNil } and: { want != plan.collect { |p| if(p[1].size.odd) { p[0].not } { p[0] } } }) { bar = nil };
+		if(how == \play and: { song.isNil } and: { want != old.collect { |p| if(p[1].size.odd) { p[0].not } { p[0] } } }) { bar = nil };
 	};
 	// a song starts with F5, goes on after changes, and ends with a scene key
 	// (its moves go on: sliders don't jump back)
@@ -168,8 +169,8 @@ route = { (0 .. 15).collect { |o| (routes !? { routes[\routes][o] }) ? 0 } };
 	if(File.exists(dir +/+ "pid")) { run.(if(now) { "kill" } { "stop" }) }
 };
 
-// Hold keys that silence lanes need no new text: rustel mutes them by command, and lets
-// them play again when the key is let go. False if that isn't possible: a lane that is
+// Mutes at once (Ctrl+1 to 9) need no new text: rustel mutes the lanes by command, and lets
+// them play again at the next press. False if that isn't possible: a lane that is
 // silent in rustel's text has to play, or something else changed
 sameText = { |a, b|
 	// without marks, and without the sliders' values: rustel has those already

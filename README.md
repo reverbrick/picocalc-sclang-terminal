@@ -144,7 +144,7 @@ lines, with blank lines between paragraphs. A paragraph that starts with
 **Open a piece** from BrickCollider's PROGRAMS → PATCHES list (pieces come
 after the patches; A opens one), or type `open NAME` on the calc (a score doesn't need its `.strudel`). A new name
 makes a new piece. The calc switches to its piece view: the piece fills the
-screen, with the last output lines below it.
+screen, with the last output lines and a command line below it.
 
 | Key (piece view) | Does |
 |---|---|
@@ -153,8 +153,15 @@ screen, with the last output lines below it.
 | F5 | fire the whole piece: every line plays, tracks not in it stop |
 | Enter, arrows, PgUp/PgDn | edit and move, as a text editor |
 | Shift+F1 or Ctrl+S | save the piece to the Brick (`*` in the status bar = unsaved) |
-| Esc | leave the piece view (asks once if unsaved) |
+| Esc | to the command line below the piece, and back (next paragraph) |
 | F3, F4 | stop-all, hush |
+
+**The command line.** Esc goes from the piece or score to the line at the bottom of the
+screen: type any command or SuperCollider code there and Enter runs it, while the score
+stays open above. Up and Down bring back earlier commands, PgUp and PgDn scroll the
+output. The F keys, the mutes and Ctrl+S work from there too. Esc, or Tab for the next
+number, goes back to the score, where you left it. `close` closes the score and gives
+the whole screen to the shell. `close`, `open` and `gen` ask once if it has unsaved changes.
 
 Every combination is listed under [All key combinations](#all-key-combinations).
 
@@ -240,7 +247,7 @@ More, such as muting lanes by number, is listed under
 - Mute and solo are Strudel's own marks, written into the score: `_bass:` is
   muted, and while any lane is marked `Sbass:` only such lanes play. While a
   score plays, lanes start and stop on the next bar (the one after, if it is less
-  than 0.7 s away). The hold keys work at once.
+  than 0.7 s away). Ctrl+1 to 9 work at once.
 - **Scenes.** Four sets of lanes, A to D, for switching on the bar. They are kept
   in the score as comments, `// scene A: 1 2 5`, with the lanes counted from the top:
   if you add or remove a lane, store them again.
@@ -319,7 +326,8 @@ a score is already playing, the new one takes over by itself.
 ```
 gen                          a new score in any style
 gen silk                     styles: silk, broken, half, haze
-gen dub                      made for the Brick's mixer: dub, acid, wonk, steps
+gen dub                      made for the Brick's mixer: dub, acid, wonk, steps,
+                             garage (or `gen 2step`)
 gen song dub                 a whole track: intro, build, drop, break, drop, end
 gen same                     a new one in the same style        (Shift+F2)
 gen like                     a variation: same kick, key and bass notes,
@@ -339,7 +347,7 @@ gen silk 4821b               this score again: its first line has style and seed
   4. Small sounds only take steps with no kick or snare on them, and in all styles
      but silk no bass either.
   5. Everything but kick and bass is high-passed.
-- `dub`, `acid`, `wonk` and `steps` leave delay and reverb to the Brick and bring
+- `dub`, `acid`, `wonk`, `steps` and `garage` leave delay and reverb to the Brick and bring
   `// mix` lines with sends, a little ducking and a slow LFO:
   - `dub`: a short chord into a long delay, deep bass between the kicks.
   - `acid`: a line with its cutoff, resonance and envelope on sliders; the kick has the
@@ -347,6 +355,9 @@ gen silk 4821b               this score again: its first line has style and seed
   - `wonk`: broken kick, an FM bass, an arpeggio against the beat and a vowel choir.
   - `steps`: half-time, long sub, and a break cut in 8 without its lows (needs
     Dirt-Samples).
+  - `garage` (`gen 2step`): 2-step. No kick on the second beat, swung 16ths, an organ off
+    the beat, a warm moving bass and a cut-up vowel voice. The line `const swing = .2` sets
+    the swing of all lanes: 0 is straight, .33 is triplets. Tab to it and use the arrows.
 - `gen song` works with every style. It adds four scenes, their order (about 4 to 6
   minutes) and moves: the main filter opens in the build while the kick loses its lows,
   and in the break the synths come back from under a low-pass. Scene keys take over at
@@ -492,7 +503,8 @@ Keys marked ¹ need the patched keyboard firmware 1.F (see below).
 | Ctrl+O | score | solo that lane, or take the solo off |
 | Alt+1 to 9 ¹ | score | mute or unmute lane 1 to 9, counted from the top |
 | Alt+Shift+1 to 9 ¹ | score | solo lane 1 to 9, or take the solo off |
-| Ctrl+1 to 9, held ¹ | score | mute the lane until you let go; a muted lane plays instead |
+| Ctrl+1 to 9 ¹ | score | the same as Alt+1 to 9, without waiting for the bar |
+| Esc | piece, score | to the command line, and back |
 | Ctrl+Q, W, E, R | score | play scene A, B, C, D |
 | Ctrl+K, then one of those | score | store which lanes play now as that scene |
 | Ctrl+D | score from `gen` | write the lane around the cursor anew |
@@ -516,9 +528,9 @@ The keyboard itself handles these, in any program:
 | Alt+Space | next brightness of the keyboard light |
 | Alt+B | battery level: the LED blinks once (under 33%), twice (under 66%) or three times |
 
-A hold key takes effect about 0.1 s after you press it or let go. A solo of a lane that
-is muted, and any hold while a song plays, takes 0.2 to 0.3 s, because the whole score
-is sent again. Undo can't be undone; Ctrl+P may still have the text.
+Ctrl+1 to 9 take effect after about 0.1 s. A solo of a lane that is muted, a lane that
+was already muted when you played the score, and any of these while a song plays take 0.2
+to 0.3 s, because the whole score is sent again. Undo can't be undone; Ctrl+P may still have the text.
 
 ### Keyboard firmware
 
