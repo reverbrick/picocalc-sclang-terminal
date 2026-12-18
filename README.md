@@ -21,6 +21,7 @@ tools/install-brick.sh   push everything to the Brick over adb, with Pmini
 tools/backup-scores.sh   copy the scores, their history and the recordings from the Brick
 tools/push-samples.sh    copy your own sample banks to the Brick and rescan
 tools/install-dirt-samples.sh  put Tidal's Dirt-Samples on the Brick's card
+tools/push-packs.sh      put drum machines and instruments for gen on the Brick's card
 host/picoterm_host.py    Linux host: bridge, test host, uploader; reference protocol implementation
 PROTOCOL.md              the serial protocol
 ```
@@ -327,7 +328,7 @@ a score is already playing, the new one takes over by itself.
 gen                          a new score in any style
 gen silk                     styles: silk, broken, half, haze
 gen dub                      made for the Brick's mixer: dub, acid, wonk, steps,
-                             garage (or `gen 2step`)
+                             garage (or `gen 2step`), techno, triphop
 gen song dub                 a whole track: intro, build, drop, break, drop, end
 gen same                     a new one in the same style        (Shift+F2)
 gen like                     a variation: same kick, key and bass notes,
@@ -347,7 +348,14 @@ gen silk 4821b               this score again: its first line has style and seed
   4. Small sounds only take steps with no kick or snare on them, and in all styles
      but silk no bass either.
   5. Everything but kick and bass is high-passed.
-- `dub`, `acid`, `wonk`, `steps` and `garage` leave delay and reverb to the Brick and bring
+- **Sounds.** Each score has one drum machine (909, 808, LinnDrum, SP-12 and 10 more) and
+  one family of small sounds (wood, metal, glass, mouth or glitch). Chords, arpeggios,
+  pulses, pads and voices come from a synth or from an instrument, such as an electric
+  piano, an organ or a kalimba. All are set to the same level. Ctrl+D on a lane tries
+  another sound too. The drum machines and instruments are two of rustel's packs, which
+  `tools/push-packs.sh` puts on the card (350 MB); without them gen uses Dirt-Samples
+  and synths only. A number from before this version has the same notes, other sounds.
+- `dub`, `acid`, `wonk`, `steps`, `garage`, `techno` and `triphop` leave delay and reverb to the Brick and bring
   `// mix` lines with sends, a little ducking and a slow LFO:
   - `dub`: a short chord into a long delay, deep bass between the kicks.
   - `acid`: a line with its cutoff, resonance and envelope on sliders; the kick has the
@@ -358,6 +366,14 @@ gen silk 4821b               this score again: its first line has style and seed
   - `garage` (`gen 2step`): 2-step. No kick on the second beat, swung 16ths, an organ off
     the beat, a warm moving bass and a cut-up vowel voice. The line `const swing = .2` sets
     the swing of all lanes: 0 is straight, .33 is triplets. Tab to it and use the arrows.
+  - `techno`: a distorted kick and a rumbling bass between the beats, a distorted chord into
+    a dub delay close to its own feedback, and a sequence of 3 to 7 notes against the 16
+    steps. Turn DELAY_FB, DELAY_DRIVE and the `fm` of the sequence.
+  - `triphop`: 78 to 92, so `tempo 84` before `gen triphop`. A break slowed down to the
+    tempo, a worn snare, a sub, electric piano or strings, a lead of two short calls that
+    the tape echo answers, and the crackle of a record.
+  - `delay_drive` and `delay_wow` need BrickCollider's bc_score with these two controls:
+    tape saturation in the feedback of the delay, and the wobble of the tape.
 - `gen song` works with every style. It adds four scenes, their order (about 4 to 6
   minutes) and moves: the main filter opens in the build while the kick loses its lows,
   and in the break the synths come back from under a low-pass. Scene keys take over at

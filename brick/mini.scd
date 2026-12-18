@@ -453,7 +453,8 @@ help = (
 		"gen back        the one before",
 		"Styles: silk broken half haze",
 		"        dub acid wonk steps",
-		"        garage (or 2step: it swings)"
+		"        garage (or 2step: it swings)",
+		"        techno triphop (tempo 84)"
 	],
 	keys: [
 		"In a score:",
@@ -480,6 +481,7 @@ help = (
 		"and each with _filt        -1 to 1",
 		"  _drive _fx               0 to 1",
 		"delay_time d8th  delay_fb  delay_mix",
+		"delay_drive  delay_wow     tape echo",
 		"reverb  rev_size  synth_duck",
 		"mod1_dest synth_filt  mod1_rate .1",
 		"mod1_shape drift  mod1_depth .3"
