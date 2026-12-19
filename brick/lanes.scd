@@ -13,7 +13,7 @@
 // Versions: a copy of each score that was played, in history/NAME/, for Ctrl+P and
 // Ctrl+N on the calc.
 (
-var histDir = "/mnt/SDCARD/picoterm/history", keep = 50, maxNames = 100;
+var histDir = "/mnt/SDCARD/picoterm/history", keep = 50, maxNames = 500;
 var label, lastLine, parse, audible, compile, groupOf, groupsOf, noOrbits, groupOrbit = [3, 1, 2, 6];   // the orbits that gen.scd uses too
 var hist, load, write, same;
 
@@ -328,7 +328,11 @@ write = { |h, i|
 	keepText: { |self, name, lines, live = false|
 		var h = load.(name), i = h[\texts].detectIndex { |t| same.(t, lines) }, n;
 		case
-		{ i.notNil } { h[\pos] = i; if(live.not) { h[\live] = false } }
+		{ i.notNil } {
+			h[\pos] = i;
+			// played again: it isn't among the oldest any more
+			if(live.not) { h[\live] = false; ("touch '" ++ (histDir +/+ name) ++ "'").unixCmd(postOutput: false) };
+		}
 		{ live and: { h[\live] } and: { h[\pos] == (h[\files].size - 1) } } {
 			h[\texts][h[\pos]] = lines.copy; h[\dirty] = true;
 		}
@@ -357,6 +361,11 @@ write = { |h, i|
 		h = load.(name); i = h[\pos] + d;
 		if(i < 0 or: { i >= h[\files].size }) { nil } { h[\pos] = i; h[\live] = false; [i + 1, h[\files].size, h[\texts][i]] }
 	},
+	// the last version of a score, nil if there is none
+	has: { |self, name| name.asString.notEmpty and: { name.asString.includes($/).not } and: { name.asString.beginsWith(".").not } and: { File.exists(histDir +/+ name) } },
+	lastText: { |self, name| if(self.has(name)) { load.(name)[\texts].last !? (_.copy) } },
+	// the scores played last, newest first
+	names: { (if(File.exists(histDir)) { ("ls -t " ++ histDir).unixCmdGetStdOut.split($\n).reject(_.isEmpty) } { [] }) },
 	// are there versions after this one?
 	hasNewer: { |self, name, lines|
 		var h = load.(name), i = h[\texts].detectIndex { |t| same.(t, lines) };

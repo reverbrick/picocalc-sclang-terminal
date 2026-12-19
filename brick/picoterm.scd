@@ -271,6 +271,12 @@ upload = { |path, run = true|
 	slider: { |nth, old, new| queue.add("V" ++ nth ++ " " ++ old ++ " " ++ new) },
 	// what was just opened isn't in its file (calc 0.14)
 	unsaved: { queue.add("M") },
+	// `tempo 130`: put it into the text of the score, if that names a tempo (calc 0.17)
+	// from BrickCollider: a scene key (1 to 4), and the n-th line that starts with `pre` in a new
+	// version; without such a line it goes to the end (calc 0.17)
+	scene: { |n| queue.add("K" ++ n) },
+	setLine: { |n, pre, line| queue.add("Y" ++ n ++ " " ++ pre.size ++ " " ++ clean.(line).keep(116)) },
+	tempo: { |bpm| queue.add("N" ++ bpm) },
 	// put these lines in place of n lines of the score, from line j on (calc 0.14)
 	lane: { |j, n, lines| queue.add("R" ++ [j, n, lines.size].join(" ")); lines.do { |l| queue.add("I" ++ clean.(l).keep(200)) } },
 	// nothing waits to be sent to the calc

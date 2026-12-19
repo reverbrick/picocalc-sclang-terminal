@@ -3,7 +3,7 @@
 ' mainboard USB-C (CH340 -> COM1 GP0/GP1); see PROTOCOL.md for framing.
 OPTION EXPLICIT
 OPTION DEFAULT INTEGER
-CONST VER$ = "0.16.1"
+CONST VER$ = "0.17"
 ' 1 = like an amber monitor, 0 = colours
 CONST AMBER = 1
 CONST COLS = 40, FH = 12
@@ -242,6 +242,13 @@ SUB HandleFrame(f$)
     CASE "M"
       ' what was just opened isn't in the file
       IF PIECE THEN PMOD = 1 : SDIRTY = 1
+    CASE "N"
+      SetTempo p$
+    CASE "K"
+      ' a scene chosen on the Brick
+      SCK = 0 : SceneKey VAL(p$)
+    CASE "Y"
+      SetLine p$
     CASE "A"
       ' lines added to the open piece (keep)
       IF PIECE AND LCNT < LMAX THEN
@@ -795,6 +802,18 @@ FUNCTION PieceKey(c)
       MarkLane "S"
     CASE 4
       AskBrick "dice", STR$(CL)
+    CASE 1
+      KeepLane
+    CASE 24
+      AskBrick "rest", "-"
+    CASE 25
+      AskBrick "taste", "yes"
+    CASE 22
+      AskBrick "taste", "no"
+    CASE 20
+      IF IsScore() THEN SendCode "throw " + STR$(LaneNo())
+    CASE 6
+      IF IsScore() THEN SendCode "fill"
     CASE 16
       AskBrick "hist", "back"
     CASE 14
@@ -852,6 +871,114 @@ SUB Touched
 END SUB
 
 ' ---------------------------------------------------------------- sliders, lanes
+' a$ = "n k text": text takes the place of the n-th line that starts with its first k
+' letters, or goes to the end
+SUB SetLine(a$)
+  LOCAL p, q, n, k, j, b$
+  IF IsScore() = 0 THEN EXIT SUB
+  p = INSTR(a$, " ") : q = INSTR(p + 1, a$, " ")
+  IF p = 0 OR q = 0 THEN EXIT SUB
+  n = VAL(LEFT$(a$, p - 1)) : k = VAL(MID$(a$, p + 1, q - p - 1)) : b$ = LEFT$(MID$(a$, q + 1), LW - 4)
+  IF NUMM THEN NumOff
+  FOR j = 0 TO LCNT - 1
+    IF LEFT$(L$(j), k) = LEFT$(b$, k) THEN
+      n = n - 1
+      IF n = 0 THEN EXIT FOR
+    ENDIF
+  NEXT
+  IF j >= LCNT THEN
+    IF LCNT >= LMAX THEN AddOut "no room in the score", C_WARN : EXIT SUB
+    j = LCNT
+    UndoMark j, 0, 1, 8
+    LCNT = LCNT + 1
+  ELSE
+    UndoMark j, 1, 1, 8
+  ENDIF
+  L$(j) = b$ : IDIRTY = 2
+  IF j = CL THEN CC = MIN(CC, LEN(b$))
+  IF PMOD = 0 THEN PMOD = 1 : SDIRTY = 1
+  ' sent with the next pause, like a number that was changed
+  IF LIVE THEN
+    IF LPEND = 0 THEN LT0 = TIMER
+    LPEND = 1 : LT1 = TIMER
+  ENDIF
+END SUB
+
+' "// keep: kick bass": Ctrl+X leaves these lanes as they are. Ctrl+A puts the lane around
+' the cursor into the line, or takes it out
+SUB KeepLane
+  LOCAL j, c, n, p, a$, b$, w$
+  IF IsScore() = 0 THEN EXIT SUB
+  j = CL
+  DO
+    c = 0
+    DO WHILE MID$(L$(j), c + 1, 1) = " "
+      c = c + 1
+    LOOP
+    n = LaneLabel(j, c)
+    IF n > 0 OR j = 0 THEN EXIT DO
+    j = j - 1
+  LOOP
+  IF n = 0 THEN AddOut "no lane here ($: or name:)", C_WARN : EXIT SUB
+  a$ = LaneMark$(j)
+  w$ = MID$(L$(j), c + 1 + LEN(a$), n - LEN(a$))
+  a$ = "// keep:"
+  j = FindLine(a$)
+  IF j < 0 THEN
+    b$ = " kick bass "
+    IF w$ = "kick" OR w$ = "bass" THEN b$ = " "
+  ELSE
+    b$ = MID$(L$(j), 9) + " "
+  ENDIF
+  p = INSTR(b$, " " + w$ + " ")
+  IF p > 0 THEN
+    b$ = LEFT$(b$, p) + MID$(b$, p + LEN(w$) + 2)
+  ELSE
+    b$ = b$ + w$ + " "
+  ENDIF
+  DO WHILE RIGHT$(b$, 1) = " "
+    b$ = LEFT$(b$, LEN(b$) - 1)
+  LOOP
+  SetLine "1 8 " + a$ + b$
+  AddOut "keep:" + b$ + "   (Ctrl+X: new ones for the rest)", C_RES
+END SUB
+
+' which lane the cursor is in, from 1; 0 if none
+FUNCTION LaneNo()
+  LOCAL j, k
+  FOR j = 0 TO CL
+    IF IsLane(j) THEN k = k + 1
+  NEXT
+  LaneNo = k
+END FUNCTION
+
+' `tempo 130` was typed: the line "// tempo 120 ..." near the top gets the new number
+SUB SetTempo(a$)
+  LOCAL j, p, b$
+  IF IsScore() = 0 THEN EXIT SUB
+  FOR j = 0 TO MIN(LCNT - 1, 15)
+    b$ = ""
+    IF LEFT$(L$(j), 9) = "// tempo " THEN
+      p = INSTR(10, L$(j), " ")
+      b$ = "// tempo " + a$
+      IF p > 0 THEN b$ = b$ + MID$(L$(j), p)
+    ELSEIF LEFT$(L$(j), 18) = "// made for tempo " THEN
+      b$ = "// tempo " + a$ + " (made for " + MID$(L$(j), 19) + ")"
+    ENDIF
+    IF b$ <> "" THEN
+      IF b$ <> L$(j) AND LEN(b$) <= LW - 4 THEN
+        IF NUMM THEN NumOff
+        UndoMark j, 1, 1, 6
+        L$(j) = b$
+        IF j = CL THEN CC = MIN(CC, LEN(b$))
+        IF PMOD = 0 THEN PMOD = 1 : SDIRTY = 1
+        IDIRTY = 2
+      ENDIF
+      EXIT SUB
+    ENDIF
+  NEXT
+END SUB
+
 ' a$ = "n old new": a knob on the Brick moved the n-th slider( of the score.
 ' Put the new value in, if the old one is still there.
 SUB SetSlider(a$)

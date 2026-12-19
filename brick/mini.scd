@@ -35,7 +35,7 @@
 var drums = [\bd, \sd, \hh, \oh, \cp, \rim, \lt, \mt, \ht, \cb];
 var insts = (bass: 3, lead: 5, pad: 4, pluck: 5, bell: 6);  // default octaves
 var cmds = [\tempo, \hush, \stop, \play, \scale, \root, \tracks, \sounds, \set, \samples, \banks,
-	\mute, \unmute, \solo, \unsolo, \keep, \scene, \scenes, \piece, \song, \edit, \open, \pieces, \gen, \help];
+	\mute, \unmute, \solo, \unsolo, \keep, \scene, \scenes, \piece, \song, \edit, \open, \pieces, \recent, \throw, \fill, \part, \gen, \help];
 var piecesDir = "/mnt/SDCARD/picoterm/pieces";
 var checkMini, atCycle, splitLine, piecePath, readPiece, readScene, runScene, keepScene, logLine, playSong, stopTrack, startTrack, cleanName;
 var optKeys = (amp: \amp, oct: \octave, cut: \cut, res: \res, rel: \rel, pan: \pan, legato: \legato,
@@ -345,7 +345,11 @@ parseLine = { |line|
 	}
 	{ w == "tempo" } {
 		if(rest.isEmpty) { "tempo " ++ (~ptmClock.tempo * 240).round(0.1) } {
-			~ptmClock.tempo = rest[0].asFloat.clip(20, 300) / 240; "tempo " ++ rest[0]
+			var bpm = rest[0].asFloat.clip(20, 300).round(0.1);
+			~ptmClock.tempo = bpm / 240;
+			if(bpm.frac < 0.05) { bpm = bpm.round.asInteger };
+			if(~rsOnCalc.notNil and: { ~pt.notNil }) { ~pt[\tempo].(bpm) };   // the score keeps it
+			"tempo " ++ bpm
 		}
 	}
 	{ w == "hush" } { ~ptmSong !? { ~ptmSong.stop; ~ptmSong = nil }; ~ptmTracks.keysDo(stopTrack); ~ptmMuted.clear; ~ptmSolo = nil; ~rsStop.value; "hush" }
@@ -405,6 +409,10 @@ parseLine = { |line|
 		};
 		("pieces: " ++ pieces.join(" ")).postln; "open NAME"
 	}
+	{ w == "recent" } { if(~rsRecent.isNil) { err.("recent needs rustel on the Brick") } { ~rsRecent.(rest[0]) } }
+	{ w == "throw" } { if(~rsThrow.isNil) { err.("throw needs rustel on the Brick") } { ~rsThrow.(rest[0]) } }
+	{ w == "fill" } { if(~rsFill.isNil) { err.("fill needs rustel on the Brick") } { ~rsFill.(rest[0]) } }
+	{ w == "part" } { if(~rsPart.isNil) { err.("part needs rustel on the Brick") } { ~rsPart.((rest[0] ? "0").asInteger) } }
 	{ w == "gen" } { if(~gen.isNil) { err.("gen needs rustel on the Brick") } { ~gen.(rest) } }
 	{ w == "help" } {
 		var topic = (rest[0] ? "help").asSymbol;
@@ -435,6 +443,7 @@ help = (
 	help: [
 		"open tides      open a score, then F5",
 		"pieces          all scores and pieces",
+		"recent          played last, saved or not",
 		"gen dub         write a new score",
 		"gen song dub    write a whole track",
 		"tempo 120       change the speed",
@@ -454,7 +463,8 @@ help = (
 		"Styles: silk broken half haze",
 		"        dub acid wonk steps",
 		"        garage (or 2step: it swings)",
-		"        techno triphop (tempo 84)"
+		"        techno triphop",
+		"Each has its tempo; tempo 130 changes it"
 	],
 	keys: [
 		"In a score:",
@@ -468,6 +478,11 @@ help = (
 		"Ctrl+1    the same, at once",
 		"Ctrl+D    write the lane anew",
 		"Ctrl+Q W E R  scene A B C D",
+		"Ctrl+T    throw the lane into the delay",
+		"Ctrl+F    a fill up to the next bar",
+		"Ctrl+A    keep this lane, Ctrl+X: new",
+		"          ones for all the others",
+		"Ctrl+Y    I like it    Ctrl+V  I don't",
 		"Ctrl+P N  version before, after",
 		"Tab       next number, then arrows"
 	],
@@ -482,6 +497,7 @@ help = (
 		"  _drive _fx               0 to 1",
 		"delay_time d8th  delay_fb  delay_mix",
 		"delay_drive  delay_wow     tape echo",
+		"glue                       0 to 1",
 		"reverb  rev_size  synth_duck",
 		"mod1_dest synth_filt  mod1_rate .1",
 		"mod1_shape drift  mod1_depth .3"
@@ -560,7 +576,7 @@ keepScene = { |name|
 ~ptmOpen = { |name|
 	var lines, p, score;
 	// a score's name is enough, unless there is a piece called the same
-	if(~rsIs.notNil and: { hasFile.(name, ".txt").not } and: { hasFile.(name, ".strudel") }) { name = name.asString ++ ".strudel" };
+	if(~rsIs.notNil and: { hasFile.(name, ".txt").not } and: { hasFile.(name, ".strudel") or: { ~rsHist !? { ~rsHist.has(name) } ? false } }) { name = name.asString ++ ".strudel" };
 	score = ~rsIs !? { ~rsIs.(name) } ? false;
 	name = if(score) { name } { cleanName.(name) };
 	case { score } { ~rsOpen.(name) }   // NAME.strudel: rustel.scd

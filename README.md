@@ -265,6 +265,13 @@ More, such as muting lanes by number, is listed under
   over each scene B of the song. Filters move evenly in octaves, everything else in a
   straight line. The number in the text stays as it is. Turn the knob on the Brick and
   it's yours until the score is stopped. It works without a song, too.
+- **Nothing you played is lost.** `recent` lists the scores played last, `recent dub` those
+  whose names start so; `*` marks the ones never saved. `open NAME` opens them too, and
+  Ctrl+S makes them files. The Brick keeps 500 scores.
+- **Tempo.** A score from `gen` has a line `// tempo 84 (made for 78 to 92)`. F5 sets that
+  tempo, unless mini tracks are playing. `tempo 88` puts the new number in the line, so
+  Ctrl+S keeps it. `gen` stays at the tempo you have if it suits the style. A score with
+  `setcps(...)` keeps its tempo there.
 - **Versions.** The Brick keeps a copy each time you play or save a score, in
   `/mnt/SDCARD/picoterm/history/NAME` (the last 50; changes made while it plays
   count as one). Going back or forward keeps what is on the screen too, and if the
@@ -272,6 +279,18 @@ More, such as muting lanes by number, is listed under
 - **A new lane.** In a score from `gen`, Ctrl+D replaces the lane around the cursor
   by a new one that fits the others as they are now. Its sliders and its mute stay.
   The kick and the snare keep their steps and get another sound.
+- **Throw and fill.** Ctrl+T sends the group of the lane around the cursor (kick, bass,
+  synth or percussion) into the delay until the end of the bar. Ctrl+F plays a fill in the
+  last half of the bar: without kick and bass, the last beat repeated, or both; the next bar
+  starts as always. Also `throw bass`, `fill drop`, `fill repeat`. Both need `bc_score`.
+- **Keep some lanes, change the rest.** Ctrl+X writes new lanes for all but those in the line
+  `// keep: kick bass`, and Ctrl+A puts the lane around the cursor into that line or takes
+  it out. Without the line, kick and bass are kept. Ctrl+P brings the old lanes back.
+- **Parts on the Brick.** With a score open, SELECT on the Brick shows its PARTS: the parts of
+  the song with the one that plays and how many bars are left, and in the last row scenes A
+  to D. A (or `part 3` on the calc) goes to a part from the next bar on, L1 and R1 to the
+  one before or after. Knobs turned for a scene: START twice on it writes them into the
+  score as its `// mix D:` line. X goes on to PATCHES and the mixer's own SETS.
 - **Sliders on the Brick.** Each `slider(value, min, max, step)` of the playing
   score, such as `.lpf(slider(800, 100, 4000, 10))`, gets a cell on
   BrickCollider's SCORE page, named after its lane and what it controls (a `$:`
@@ -369,20 +388,26 @@ gen silk 4821b               this score again: its first line has style and seed
   - `techno`: a distorted kick and a rumbling bass between the beats, a distorted chord into
     a dub delay close to its own feedback, and a sequence of 3 to 7 notes against the 16
     steps. Turn DELAY_FB, DELAY_DRIVE and the `fm` of the sequence.
-  - `triphop`: 78 to 92, so `tempo 84` before `gen triphop`. A break slowed down to the
+  - `triphop`: 78 to 92. A break slowed down to the
     tempo, a worn snare, a sub, electric piano or strings, a lead of two short calls that
     the tape echo answers, and the crackle of a record.
-  - `delay_drive` and `delay_wow` need BrickCollider's bc_score with these two controls:
-    tape saturation in the feedback of the delay, and the wobble of the tape.
+  - `delay_drive`, `delay_wow` and `glue` need BrickCollider's bc_score with these controls:
+    tape saturation in the feedback of the delay, the wobble of the tape, and compression
+    with soft saturation on the whole mix.
+- **Your taste.** Ctrl+Y on a score: you like it, Ctrl+V: you don't. `gen` then looks at five
+  new scores and takes the one with more of the sounds and rhythms you liked, and every
+  fifth time just any. A number still gives the same score. The file is
+  `/mnt/SDCARD/picoterm/taste.txt`; delete it to start again.
 - `gen song` works with every style. It adds four scenes, their order (about 4 to 6
-  minutes) and moves: the main filter opens in the build while the kick loses its lows,
-  and in the break the synths come back from under a low-pass. Scene keys take over at
+  minutes) and moves. There are 15 orders: long builds for silk, dub, acid and techno,
+  short parts for half, haze and triphop. What the intro, the build and the break leave out
+  differs too, and so do the moves, such as the main filter that opens in the build. Scene keys take over at
   any time.
 - Around seven sliders (filters and levels) are on BrickCollider's SCORE page, for a slow
   build.
-- Note lengths are made for the tempo at that moment. The second line says which
-  tempo suits the style. After a change of tempo, `gen` and the style and seed
-  write the same score with fitting lengths.
+- Note lengths are made for the tempo in the second line, which also says what suits the
+  style. After a change of tempo, `gen` and the style and seed write the same score with
+  fitting lengths.
 - It is picoterm's own generator (`brick/gen.scd`); the idea comes from the
   generator in rustel's Studio. `examples/silk.strudel` is a hand-made score of the
   same kind.
@@ -524,6 +549,11 @@ Keys marked ¹ need the patched keyboard firmware 1.F (see below).
 | Ctrl+Q, W, E, R | score | play scene A, B, C, D |
 | Ctrl+K, then one of those | score | store which lanes play now as that scene |
 | Ctrl+D | score from `gen` | write the lane around the cursor anew |
+| Ctrl+A | score | keep the lane around the cursor, or don't |
+| Ctrl+X | score from `gen` | new lanes for all that aren't kept |
+| Ctrl+Y, Ctrl+V | score | I like it, I don't |
+| Ctrl+T | score | throw the lane's group into the delay |
+| Ctrl+F | score | a fill up to the next bar |
 | Ctrl+P, Ctrl+N | score | the version played before, or after, this one |
 | Ctrl+Z | everywhere | undo (up to 30 steps) |
 | Ctrl+Up, Ctrl+Down ¹ | score | to the lane above or below |

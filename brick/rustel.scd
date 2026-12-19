@@ -38,7 +38,7 @@ var ahead = 0.7;
 var waitOpen, waitTill = 0;
 // lanes.scd: the text rustel has (sent), where its lines are on the calc, and which
 // lanes play until which bar
-var sent, lanes, plan, seenCycle, seenAt, seenCps, flushedAt = 0, barNow, hist, dice;
+var sent, lanes, plan, seenCycle, seenAt, seenCps, flushedAt = 0, barNow, hist, dice, rest;
 // the song (lanes.scd) that plays: x: the song, start: its first bar, name: the score's,
 // base: the lanes' marks when it started, part: what was announced, until: how far the plan goes
 var song, pollSong, moveTo, sliderNames, setSlider, writeSliders, literal, shownAt = 0, touchedAt = 0;
@@ -48,6 +48,9 @@ var moved = Dictionary.new, grabbed = Set.new;
 // Ctrl+1 to 9: lanes muted by command, without a new text. sentWant: the lanes that the
 // marks of the last text let play, ids: rustel's number of each lane
 var held = Set.new, sentWant, ids, holdFast, sameText, nIn, routes, route;
+// what Ctrl+T and Ctrl+F play until which bar
+var showParts, pollParts, partsHead, partsText, partsPath = "/tmp/picoterm/parts";
+var setAt, clearFx, throwEnd = [0, 0, 0, 0], fillEnd = 0, fillKind = 0;
 // the mixer settings in the score: mix: what ~rsSong.parseMix found, name: the score's,
 // scene: the one that plays by hand, next: [bar, scene] that is to come, text: as written last
 var mix, pollMix, mixSerial = 0, mixPath = "/tmp/picoterm/mix";
@@ -69,13 +72,32 @@ run = { |what| (script ++ " " ++ what).unixCmd(postOutput: false) };
 
 ~rsIs = { |name| name.asString.endsWith(ext) };
 
+// The tempo in the text of a score (gen.scd writes it, `tempo 130` on the calc changes it):
+// "// tempo 84 (made for 78 to 92)". An older score only says what suits it: the middle of
+// that, if the tempo now is far off. In beats per minute, nil if it says nothing
+~rsTempoOf = { |lines|
+	var head = lines.keep(16), now = ~ptmClock.tempo * 240, m;
+	if(lines.any { |l| l.beginsWith("setcps(") }) { nil } {
+		m = head.collect { |l| l.findRegexp("^// tempo ([0-9]+(\\.[0-9]+)?)") }.detect(_.notEmpty);
+		if(m.notNil) { m[1][1].asFloat.clip(20, 300) } {
+			m = head.collect { |l| l.findRegexp("^// made for tempo ([0-9]+) to ([0-9]+)") }.detect(_.notEmpty);
+			m !? { ~rsFitTempo.(m[1][1].asFloat, m[2][1].asFloat, now, { (m[1][1].asFloat + m[2][1].asFloat / 2).round }) }
+		}
+	}
+};
+// the tempo now, if it suits a style made for lo to hi; else what `other` says
+~rsFitTempo = { |lo, hi, now, other| if(now >= (lo * 0.95) and: { now <= (hi * 1.05) }) { now } { other.value } };
+
 // the cycle that sounds now
 barNow = { if(seenCycle.notNil) { seenCycle + ((Main.elapsedTime - seenAt) * seenCps) } };
 
 // how: \play, \live (a change while it plays: lanes start and stop on the next bar),
 // \hold (they do so at once) or \scene (a scene key: on the next bar, and it ends a song)
 play = { |lines, how = \play|
-	var new = ~rsLanes.parseLanes(lines);
+	var new = ~rsLanes.parseLanes(lines), bpm = if(how == \play and: { busy.().not }) { ~rsTempoOf.(lines) };
+	// F5: the score's own tempo. Not under mini tracks that play
+	if(bpm.notNil and: { absdif(bpm / 240, ~ptmClock.tempo) > 0.0002 }) {
+		~ptmClock.tempo = bpm / 240; ("-> tempo " ++ bpm.round(0.1)).postln };
 	if(how == \hold and: { holdFast.(lines, new, ~rsLanes.whichPlay(new)) }) { nil } { playText.(lines, how) }
 };
 playText = { |lines, how|
@@ -137,6 +159,7 @@ playText = { |lines, how|
 	sent = ~rsLanes.compileFor(lines, lanes, plan, if(routes.notNil and: { routes[\free] }) { routes[\lanes] });
 	sentWant = want;
 	if(song.notNil) { moveTo.(lines, cyc ? 0) };
+	showParts.(lines);
 	// write, then rename: rustel never sees half a score
 	File.use(dir +/+ "new", "w", { |f| sent[\lines].do { |l| f.write(l ++ "\n") } });
 	pending.clear;
@@ -152,6 +175,7 @@ playText = { |lines, how|
 	layout !? { layout[\sliders].do { |x| x[\cur] = x[\orig]; x[\next] = nil } };
 	if(running.not) {
 		seenCycle = nil;
+		clearFx.();
 		// a new start: rustel's bar has to be lined up with ours
 		align = \start; seen = 0; phase = nil; offset = nil;
 		sentTempo = ~ptmClock.tempo; sentTempoAt = -10;
@@ -164,7 +188,7 @@ playText = { |lines, how|
 route = { (0 .. 15).collect { |o| (routes !? { routes[\routes][o] }) ? 0 } };
 
 ~rsStop = { |now = false|
-	refire = false; song = nil; moved.clear; held.clear; ids = nil;
+	refire = false; song = nil; moved.clear; held.clear; ids = nil; clearFx.();
 	pending.clear; align = \off; dropSliders.();
 	if(File.exists(dir +/+ "pid")) { run.(if(now) { "kill" } { "stop" }) }
 };
@@ -204,19 +228,21 @@ ended = {
 };
 
 ~rsOpen = { |name|
-	var base = baseName.(name), path = pieces +/+ base ++ ext, text, lines;
+	var base = baseName.(name), path = pieces +/+ base ++ ext, text, lines, old;
 	waitOpen = nil;
 	case
 	{ base.isEmpty } { err.("open NAME.strudel") }
 	{ base.size > maxName } { err.("at most " ++ maxName ++ " letters before .strudel") }
 	{
-		if(File.exists(path).not) {
+		// played, but never saved: its last version
+		if(File.exists(path).not) { old = ~rsHist.lastText(base) };
+		if(File.exists(path).not and: { old.isNil }) {
 			File.use(path, "w", { |f|
 				f.write("// " ++ base ++ "\nsamples(\"local:\")\nsetcps("
 					++ ((~ptmClock !? { ~ptmClock.tempo }) ? 0.5).round(0.001) ++ ")\n\n$: s(\"bd*4\")\n")
 			})
 		};
-		text = File.readAllString(path).replace("\t", "  ");
+		text = (if(old.notNil) { old.join("\n") } { File.readAllString(path) }).replace("\t", "  ");
 		lines = text.split($\n).collect { |l| l.reject { |c| c == $\r } };
 		while { lines.notEmpty and: { lines.last.isEmpty } } { lines = lines.drop(-1) };
 		// the calc would cut these, and saving would then damage the file
@@ -231,11 +257,23 @@ ended = {
 			"waiting for the calc" }
 		{
 			~pt[\piece].(base ++ ext, lines);
+			if(old.notNil) { ~pt[\unsaved].value };
+			showParts.(lines);
 			~rsOnCalc = base ++ ext; ~ptmOnCalc = nil;
 			File.use("/tmp/picoterm/piece", "w", { |f| f.write(base ++ ext) });   // BrickCollider's PATCHES list marks it
 			"open " ++ base ++ ext ++ ": " ++ lines.size ++ " lines"
+				++ if(old.notNil) { " (not saved yet: Ctrl+S)" } { "" }
 				++ if(~rsHist.hasNewer(base, lines)) { "\nWARNING: a later version wasn't saved: Ctrl+N" } { "" }
 		}
+	}
+};
+
+// recent, recent dub: the scores played last. * = not saved
+~rsRecent = { |what|
+	var names = ~rsHist.names.select { |n| what.isNil or: { n.beginsWith(what) } }.keep(12);
+	if(names.isEmpty) { "nothing played yet" } {
+		names.collect { |n| n ++ if(File.exists(pieces +/+ n ++ ext)) { "" } { "*" } }.join(" ").postln;
+		"open NAME   (* = not saved)"
 	}
 };
 
@@ -245,6 +283,7 @@ ended = {
 	if(~pt.isNil or: { ~pt[\isUp].value.not }) { err.("the calc isn't connected") } {
 		pending.clear;
 		~pt[\piece].(name ++ ext, lines);
+		showParts.(lines);
 		~rsOnCalc = name ++ ext; ~ptmOnCalc = nil;
 		File.use("/tmp/picoterm/piece", "w", { |f| f.write(name ++ ext) });
 		refire = File.exists(dir +/+ "pid");
@@ -266,6 +305,35 @@ hist = { |name, lines, way|
 	}
 };
 
+// new lanes for all but those in "// keep: kick bass" (without that line: these two). What was
+// there is the version before: Ctrl+P
+rest = { |name, lines|
+	var all = ~rsLanes.parseLanes(lines), keep = lines.detect { |l| l.beginsWith("// keep:") }, now = lines, done = 0;
+	keep = if(keep.isNil) { ["kick", "bass"] } { keep.drop(8).split($ ).reject(_.isEmpty) };
+	case
+	{ ~genLane.isNil } { err.("gen isn't loaded") }
+	{ all.any { |x| x[\last].isNil } } { err.("a lane doesn't end: check its brackets") }
+	{
+		all.collect(_[\name]).do { |n|
+			var ls = ~rsLanes.parseLanes(now), x = ls.detect { |y| y[\name] == n }, new;
+			if(keep.includesEqual(n).not) {
+				new = ~genLane.(now, ls, x);
+				if(new.isString.not) { now = now.keep(x[\line]) ++ new ++ now.drop(x[\last] + 1); done = done + 1 };
+			};
+		};
+		case
+		{ done == 0 } { err.("no lane here that gen can write") }
+		{ now.size > maxLines } { err.("no room: over " ++ maxLines ++ " lines") }
+		{
+			~rsHist.keepText(name, lines); ~rsHist.keepText(name, now);
+			pending.clear;
+			~pt[\piece].(name ++ ext, now); ~pt[\unsaved].value;
+			refire = File.exists(dir +/+ "pid");
+			"kept " ++ keep.join(" ") ++ ", " ++ done ++ " new (Ctrl+P: as before)"
+		}
+	}
+};
+
 // a new lane in place of the one around line `at` (gen.scd)
 dice = { |lines, at|
 	var all = ~rsLanes.parseLanes(lines), x = all.reverse.detect { |y| y[\line] <= at }, new;
@@ -281,6 +349,125 @@ dice = { |lines, at|
 		}
 	}
 };
+
+// ---------------------------------------------------------------- parts on the Brick
+// BrickCollider shows the song's parts and the scenes of the open score (SELECT: PARTS), from
+// /tmp/picoterm/parts: "PART PERCENT SCENE", a line per part and scene, "end"
+showParts = { |lines|
+	var n = ~rsLanes.parseLanes(lines).size, x = ~rsSong.parseSong(lines, n), m = ~rsSong.parseMix(lines, n);
+	partsHead = if(x.isString or: { x.isNil }) { "" } { x[\parts].collect { |p| "part " ++ p[\name] ++ " " ++ p[\bars] ++ "\n" }.join }
+		++ [\a, \b, \c, \d].collect { |k| m[\scenes][k] !? { |on| "scene " ++ k.asString.toUpper ++ " " ++ on.count { |y| y } ++ "\n" } ? "" }.join;
+	pollParts.();
+};
+pollParts = {
+	var cyc, part, t, text, cur = 0, percent = 0, scene = "-";
+	if(partsHead.notNil) {
+		cyc = if(File.exists(dir +/+ "pid")) { barNow.() };
+		if(cyc.notNil) {
+			if(song.notNil and: { song[\x][\parts].notEmpty }) {
+				part = ~rsSong.partAt(song[\x], song[\start], cyc);
+				part !? { t = cyc - song[\start] - (part[2] * song[\x][\len]); cur = part[0] + 1; scene = part[1][\name];
+					percent = ((t - part[1][\at]) / part[1][\bars] * 100).clip(0, 100).round(2).asInteger };
+			} { mix !? { mix[\scene] !? { |k| scene = k.asString.toUpper } } };
+		};
+		text = [cur, percent, scene].join(" ") ++ "\n" ++ partsHead ++ "end\n";
+		if(text != partsText) { File.use(partsPath, "w", { |f| f.write(text) }); partsText = text };
+	};
+};
+// part 3: the song goes on from there at the next bar, and starts if it doesn't play
+~rsPart = { |n|
+	var x, bar, part;
+	if(File.exists(dir +/+ "pid").not or: { barNow.().isNil } or: { texts.isNil }) { err.("F5 first: no score plays") } {
+		x = ~rsSong.parseSong(texts, ~rsLanes.parseLanes(texts).size);
+		part = if(x.notNil and: { x.isString.not }) { x[\parts][n.asInteger - 1] };
+		if(part.isNil or: { n.asInteger < 1 }) { err.("this song has no part " ++ n) } {
+			if(song.isNil or: { song[\off] == true }) { play.(texts, \play) };
+			if(song.isNil) { err.("the song can't start") } {
+				bar = (barNow.() + (ahead * seenCps)).ceil.asInteger;
+				song[\start] = bar - part[\at]; song[\part] = nil;
+				play.(texts, \live);
+				"part " ++ n ++ ": " ++ part[\name] ++ " from the next bar"
+			}
+		}
+	}
+};
+// The mixer as it is now for scene D: what differs from the score's `// mix:` goes into its
+// "// mix D:" lines. list: "name value default?" per line (from BrickCollider)
+~rsKeepMix = { |scene, list|
+	var now = texts, n, m, base = Dictionary.new, want = List.new, moving, pre, have, out = List.new, plain;
+	scene = scene.asString.toUpper;
+	plain = { |v| if(v.every { |c| c.isDecDigit or: { "+-.".includes(c) } }) { v = v.asFloat.round(0.01); if(v.frac.abs < 0.005) { v.round.asInteger.asString } { v.asString } } { v.toLower } };
+	if(now.isNil) { err.("F5 first: no score plays") } {
+		n = ~rsLanes.parseLanes(now).size; m = ~rsSong.parseMix(now, n);
+		m[\base].do { |p| base[p[0]] = plain.(p[1]) };
+		moving = ~rsSong.parseSong(now, n); moving = if(moving.isNil or: { moving.isString }) { [] } { moving[\moves].collect(_[\name]) };
+		list.split($\n).do { |l|
+			var w = l.split($ );
+			if(w.size == 3 and: { moving.includesEqual(w[0]).not }) {
+				w[1] = plain.(w[1]);
+				if(if(base[w[0]].isNil) { w[2] == "0" } { base[w[0]] != w[1] }) { want.add(w[0] ++ " " ++ w[1]) };
+			};
+		};
+		pre = "// mix " ++ scene ++ ":";
+		have = now.count { |l| l.beginsWith(pre) };
+		want.do { |w| if(out.isEmpty or: { out.last.size + w.size > 70 }) { out.add(pre) }; out[out.size - 1] = out.last ++ " " ++ w };
+		while { out.size < have } { out.add(pre) };
+		if(out.isEmpty) { "scene " ++ scene ++ " sounds like the score's own mix" } {
+			out.do { |l, i| ~pt[\setLine].(i + 1, pre, l) };
+			"the mix is in scene " ++ scene ++ " now: Ctrl+S keeps it"
+		}
+	}
+};
+OSCdef(\rsPart, { |msg| { ("-> " ++ ~rsPart.(msg[1])).postln }.defer }, '/picoterm/part').permanent_(true);
+OSCdef(\rsMix, { |msg| { ("-> " ++ ~rsKeepMix.(msg[1], msg[2].asString)).postln }.defer }, '/picoterm/mix').permanent_(true);
+OSCdef(\rsScene, { |msg| { ~pt[\scene].("ABCD".indexOf(msg[1].asString[0]) + 1) }.defer }, '/picoterm/scene').permanent_(true);
+
+// ---------------------------------------------------------------- throw and fill
+// They are played by bc_score (BrickCollider), which reads control buses 16025 on, so no
+// knob moves and nothing has to be put back. Rustel sounds `lag` from what it reports.
+setAt = { |cycle, bus, v| s.sendBundle(max(0, (cycle - barNow.()) / seenCps + lag), [\c_set, bus, v]) };
+
+// throw 3, throw bass: the group of the lane (counted from the top) goes to the delay, to the
+// end of the bar, and for at least half a bar
+~rsThrow = { |what|
+	var i, g, cyc = barNow.(), end;
+	if(File.exists(dir +/+ "pid").not or: { cyc.isNil }) { err.("no score plays") } {
+		what = (what ? "synth").asString;
+		if(what == "0") { what = "synth" };   // the cursor is above the first lane
+		g = [\synth, \kick, \bass, \perc].indexOf(what.asSymbol);
+		if(g.isNil) {
+			i = if(what.every(_.isDecDigit)) { what.asInteger - 1 } { lanes.detectIndex { |l| l[\name] == what } };
+			g = if(i.notNil and: { routes.notNil }) { routes[\lanes][i] };
+		};
+		if(g.isNil) { err.("throw LANE, or synth kick bass perc") } {
+			end = (cyc + 0.5).ceil; throwEnd[g] = end;
+			s.sendMsg(\c_set, 16025 + g, 1);
+			// a later throw of the same group takes over
+			SystemClock.sched((end - cyc) / seenCps - 0.1, { if(throwEnd[g] == end) { setAt.(end, 16025 + g, 0) }; nil });
+			"throw: " ++ [\synth, \kick, \bass, \perc][g]
+		}
+	}
+};
+
+// fill: the last half of a bar without kick and bass (drop), the same beat again and again
+// (repeat), or one after the other; the next bar starts as always. No name: they take turns
+~rsFill = { |kind|
+	var cyc = barNow.(), from, end, kinds = [\drop, \repeat, \both];
+	if(File.exists(dir +/+ "pid").not or: { cyc.isNil }) { err.("no score plays") } {
+		kind = (kind ? "").asSymbol;
+		if(kinds.includes(kind).not) { kind = kinds[fillKind]; fillKind = fillKind + 1 % 3 };
+		end = cyc.floor + 1;
+		if(end - cyc < 0.2 or: { end <= fillEnd }) { end = max(end, fillEnd) + 1 };
+		fillEnd = end; from = max(end - 0.5, cyc);
+		if(kind != \repeat) { setAt.(from, 16029, 1); setAt.(end - (0.015 * seenCps), 16029, 0) };
+		if(kind == \repeat) { setAt.(from, 16030, 1/8); setAt.(end - 0.25, 16030, 1/16) };
+		if(kind == \both) { setAt.(end - 0.25, 16030, 1/16) };
+		if(kind != \drop) { setAt.(end - (0.006 * seenCps), 16030, 0) };
+		"fill: " ++ kind
+	}
+};
+// nothing of it stays on when a score ends
+clearFx = { if(s.serverRunning) { s.sendMsg(\c_setn, 16025, 6, 0, 0, 0, 0, 0, 0) }; throwEnd.fill(0); fillEnd = 0 };
 
 // body: "NAME.strudel\nline\nline..."
 ~rsSave = { |body|
@@ -304,8 +491,9 @@ dice = { |lines, at|
 			play.(lines.drop(1), (head[2] ? "play").asSymbol);
 			if(head.size > 1) { ~rsHist.keepText(baseName.(head[1]), lines.drop(1), (head[2] ? "play") != "play") };
 		}.defer; true }
-	{ lines.size > 1 and: { ["hist", "dice"].includesEqual(head[0]) } and: { head.size == 3 } and: { ~rsIs.(head[1]) } } {
-		{ ("-> " ++ if(head[0] == "hist") { hist.(baseName.(head[1]), lines.drop(1), head[2]) } { dice.(lines.drop(1), head[2].asInteger) }).postln }.defer; true }
+	{ lines.size > 1 and: { ["hist", "dice", "rest", "taste"].includesEqual(head[0]) } and: { head.size == 3 } and: { ~rsIs.(head[1]) } } {
+		{ ("-> " ++ switch(head[0], "hist", { hist.(baseName.(head[1]), lines.drop(1), head[2]) }, "dice", { dice.(lines.drop(1), head[2].asInteger) },
+			"rest", { rest.(baseName.(head[1]), lines.drop(1)) }, "taste", { if(~genTaste.isNil) { err.("gen isn't loaded") } { ~genTaste.(baseName.(head[1]), lines.drop(1), head[2]) } })).postln }.defer; true }
 	{ ~rsOnCalc.notNil and: { code.beginsWith("$") } } { "WARNING: F5 plays the whole score".postln; true }
 	{ false }
 };
@@ -793,7 +981,7 @@ if(hasIn) {
 	if(refire and: { ~pt[\idle].value }) { refire = false; ~pt[\keys].([149]) };   // K_F5
 	if(tick % 3 == 0) { readUi.(); sendSliders.(now); writeBack.(now); pollTempo.(now) };
 	if(tick % 10 == 0) { readLog.() };
-	if(tick % 12 == 0) { pollSong.(now); pollMix.() };
+	if(tick % 12 == 0) { pollSong.(now); pollMix.(); pollParts.() };
 	if(now - flushedAt > 3) { flushedAt = now; ~rsHist[\flush].value };
 	lightUp.();
 };
