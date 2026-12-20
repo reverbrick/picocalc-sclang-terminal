@@ -263,6 +263,10 @@ More, such as muting lanes by number, is listed under
   with a note on every bar. `// cut: 1 3` makes the change short whenever lane 1 or 3 comes
   in, for sets with a kick. `// echo: 2 4` throws the old lane into an echo when lane 2 or
   4 comes in, for sets without one. Both only count for lanes that are in `blend`.
+- **Phrases.** With the line `// phrase: 4` in the score, a scene key waits until the 4
+  bars that play are over, and the new scene starts at its first bar. The same key once
+  more: on the next bar. The key of the scene that still plays: it stays. `// phrase: 7 7 2 7`
+  gives scenes A to D their own length.
 - **Songs.** With the line `// song: A16 B32 C8 B32` in the score, F5 plays scene A
   for 16 bars, then B for 32, and so on, and stops after the last one. `loop` at the
   end repeats it. The calc shows each scene as it starts; the marks in the text don't

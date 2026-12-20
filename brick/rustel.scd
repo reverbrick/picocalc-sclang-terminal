@@ -40,6 +40,8 @@ var ahead = 0.7;
 var waitOpen, waitTill = 0;
 // lanes.scd: the text rustel has (sent), where its lines are on the calc, and which
 // lanes play until which bar
+// turn: with "// phrase:" in the score, how late the scene that plays is, and where the next one starts
+var turn = [0, nil], onPhrase;
 var sent, lanes, plan, seenCycle, seenAt, seenCps, flushedAt = 0, barNow, hist, dice, rest;
 // the song (lanes.scd) that plays: x: the song, start: its first bar, name: the score's,
 // base: the lanes' marks when it started, part: what was announced, until: how far the plan goes
@@ -140,6 +142,30 @@ endFade = { |nr|
 		if(nIn >= 8 and: { File.exists(dir +/+ "pid") }) { route.().do { |g, o| ctl.("\"kind\":\"orbit_output\",\"orbit\":" ++ o ++ ",\"pair\":" ++ g) } };
 	}
 };
+// The bar for a change in a score with phrases. bar: the next one that can be. A scene key
+// waits for the end of the phrase; the same key once more means now
+onPhrase = { |lines, how, want, old, cyc, bar|
+	var scenes = ~rsSong.parseMix(lines, want.size)[\scenes], now, len, next, nameOf;
+	nameOf = { |on| [\a, \b, \c, \d].indexOf([\a, \b, \c, \d].detect { |k| scenes[k] == on.asArray }) };
+	if(turn[1].notNil and: { turn[1] <= cyc }) { turn = [turn[1], nil] };
+	next = turn[1] !? { |b| if(bar.isNil or: { b >= bar }) { b } };
+	case
+	{ how != \scene } { next ? bar }    // a mute while a scene waits: together with it
+	{
+		now = old.collect { |p| var on = p[0]; p[1].do { |b| if(b <= cyc) { on = on.not } }; on };
+		len = ~rsLanes.phraseOf(lines, nameOf.(now));
+		len.isNil
+	} { turn = [turn[0], nil]; bar }
+	{ now == want } { if(next.notNil) { turn = [turn[0], nil]; "-> it stays".postln }; bar }
+	{
+		if(next.isNil or: { sentWant != want }) {
+			next = turn[0] + (((bar - turn[0]) / len).ceil.asInteger * len);   // the next end of a phrase
+		} { next = bar };
+		turn = [turn[0], next];
+		if(next > bar) { ("-> in " ++ (next - cyc).ceil.asInteger ++ " bars. Again: now").postln };
+		next
+	}
+};
 playText = { |lines, how|
 	var other = if([\play, \scene].includes(how) and: { mix.notNil } and: { mix[\name] != ~rsOnCalc } and: { File.exists(dir +/+ "pid") }) {
 		if(usesOwn.(lines) or: { texts.notNil and: { usesOwn.(texts) } }) { fadeOld.() }
@@ -161,6 +187,8 @@ playText = { |lines, how|
 		// a played text with other marks starts at once, unless it is what we wait for
 		if(how == \play and: { song.isNil } and: { want != old.collect { |p| if(p[1].size.odd) { p[0].not } { p[0] } } }) { bar = nil };
 	};
+	if(running.not) { turn = [0, nil] };
+	if(same and: { song.isNil or: { song[\x][\parts].isEmpty } or: { how == \scene } }) { bar = onPhrase.(lines, how, want, old, cyc, bar) };
 	// a song starts with F5, goes on after changes, and ends with a scene key
 	// (its moves go on: sliders don't jump back)
 	if(how == \scene and: { song.notNil } and: { song[\x][\parts].notEmpty }) { song[\off] = true; "-> song off: F5 starts it again".postln };
@@ -199,7 +227,7 @@ playText = { |lines, how|
 	if(fresh) { mixSerial = mixSerial + 1 };
 	// each group of lanes has its own output; only a score without orbits gets them added
 	routes = if(nIn >= 8) { ~rsLanes.groupsFor(lines, lanes) };
-	sent = ~rsLanes.compileFor(lines, lanes, plan, if(routes.notNil and: { routes[\free] }) { routes[\lanes] });
+	sent = ~rsLanes.compileFor(lines, lanes, plan, if(routes.notNil and: { routes[\free] }) { routes[\lanes] }, turn);
 	sentWant = want;
 	if(song.notNil) { moveTo.(lines, cyc ? 0) };
 	showParts.(lines);

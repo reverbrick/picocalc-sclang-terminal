@@ -13,13 +13,17 @@
 // "// cut: 1" makes it short when lane 1 comes in (an eighth), and with "// echo: 2" the lane
 // that leaves for lane 2 is thrown into an echo after its first beat.
 //
+// Phrases: with "// phrase: 4" a scene key waits for the end of the 4 bars that play, and
+// the new scene starts at its own first bar: from then on every lane is played so much later.
+// Four numbers are for the scenes A to D. rustel.scd keeps when the scenes started (turn).
+//
 // Songs: the same, with all the bars where the scenes of a song change.
 //
 // Versions: a copy of each score that was played, in history/NAME/, for Ctrl+P and
 // Ctrl+N on the calc.
 (
 var histDir = "/mnt/SDCARD/picoterm/history", keep = 50, maxNames = 500;
-var label, lastLine, parse, audible, blends, barSecs, compile, groupOf, groupsOf, noOrbits, groupOrbit = [3, 1, 2, 6];   // the orbits that gen.scd uses too
+var label, lastLine, parse, audible, blends, phrase, barSecs, compile, groupOf, groupsOf, noOrbits, groupOrbit = [3, 1, 2, 6];   // the orbits that gen.scd uses too
 var hist, load, write, same;
 
 // [indentation, label] if the line starts a lane, else nil
@@ -129,10 +133,20 @@ barSecs = { |lines|
 	cps.max(0.01).reciprocal
 };
 
+// bars in a phrase of a scene (0 to 3, or nil), nil if the score doesn't say
+phrase = { |lines, scene|
+	var m = lines.collect { |l| l.findRegexp("^ *// *phrase *:([0-9 ]*)") }.detect(_.notEmpty), n;
+	if(m.notNil) {
+		n = m[1][1].split($ ).reject(_.isEmpty).collect(_.asInteger).select { |x| x > 0 };
+		if(n.isEmpty) { nil } { n.clipAt(scene ? 0) }
+	}
+};
+
+// turn: [bars the scene that plays is late, nil or the bar where the next one starts]
 // What rustel gets. plan: for each lane [plays now, [bar, bar, ...]], the bars where
 // that changes. groups: the group of each lane if it needs an orbit for it, else nil. Returns (lines:, lineOf: the calc's line for each line or nil,
 // fix: how much further to the right the calc has the text of that line)
-compile = { |lines, lanes, plan, groups|
+compile = { |lines, lanes, plan, groups, turn|
 	var out = List.new, lineOf = List.new, fix = List.new, starts = Dictionary.new, ends = Dictionary.new;
 	var blend = blends.(lines), secs = barSecs.(lines), short = blends.(lines, "cut"), throws = blends.(lines, "echo");
 	// how the blended lanes change on a bar: as the one that comes in wants it
@@ -144,7 +158,8 @@ compile = { |lines, lanes, plan, groups|
 		};
 		case { k.isNil } { \blend } { short.includes(k) } { \cut } { throws.includes(k) } { \echo } { \blend }
 	};
-	if(groups.isNil and: { plan.every { |p| p[1].isEmpty } } and: { plan.collect(_[0]).asArray == audible.(lanes) }) {
+	turn = turn ? [0, nil];
+	if(groups.isNil and: { turn == [0, nil] } and: { plan.every { |p| p[1].isEmpty } } and: { plan.collect(_[0]).asArray == audible.(lanes) }) {
 		(lines: lines, lineOf: (0 .. lines.size - 1), fix: 0 ! lines.size)
 	} {
 		lanes.do { |x, i| starts[x[\line]] = i; if(x[\last].notNil) { ends[x[\last]] = i } };
@@ -158,6 +173,15 @@ compile = { |lines, lanes, plan, groups|
 			};
 			out.add(l); lineOf.add(n); fix.add(d);
 			i = ends[n];
+			if(i.notNil and: { turn != [0, nil] } and: { plan[i][0] or: { plan[i][1].notEmpty } }) {
+				var to = turn[1], till;
+				if(to.isNil) { out.add("  .late(" ++ turn[0] ++ ")") } {
+					// a blended lane that leaves there plays one more bar as it was
+					till = to; if(blend.includes(i)) { var o = plan[i][0]; plan[i][1].do { |b| if(b == to and: { o }) { till = to + 1 }; o = o.not } };
+					out.add("  .layer(x=>x.late(" ++ turn[0] ++ ").filterWhen(t=>t<" ++ till ++ "),x=>x.late(" ++ to ++ ").filterWhen(t=>t>=" ++ till ++ "))");
+				};
+				lineOf.add(nil); fix.add(0);
+			};
 			if(i.notNil and: { plan[i][1].notEmpty }) {
 				var on = plan[i][0], from, parts = List.new, soft = blend.includes(i), ins = List.new, outs = List.new, when;
 				if(soft) { var o = on; plan[i][1].do { |bar| (if(o) { outs } { ins }).add(bar); o = o.not } };
@@ -205,7 +229,8 @@ compile = { |lines, lanes, plan, groups|
 };
 ~rsLanes = (parseLanes: { |self, lines| parse.(lines) }, whichPlay: { |self, lanes| audible.(lanes) },
 	groupsFor: { |self, lines, lanes| groupsOf.(lines, lanes) },
-	compileFor: { |self, lines, lanes, plan, groups| compile.(lines, lanes, plan, groups) });
+	phraseOf: { |self, lines, scene| phrase.(lines, scene) },
+	compileFor: { |self, lines, lanes, plan, groups, turn| compile.(lines, lanes, plan, groups, turn) });
 
 // ---------------------------------------------------------------- songs
 // "// song: A16 B32 C8 loop"           scenes for so many bars each
