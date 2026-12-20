@@ -258,6 +258,9 @@ More, such as muting lanes by number, is listed under
 - **Scenes.** Four sets of lanes, A to D, for switching on the bar. They are kept
   in the score as comments, `// scene A: 1 2 5`, with the lanes counted from the top:
   if you add or remove a lane, store them again.
+- **Blends.** With the line `// blend: 1 2` in the score, lanes 1 and 2 fade into each
+  other for a bar when a scene changes, and the rest still switches on the beat. For lanes
+  with a note on every bar.
 - **Songs.** With the line `// song: A16 B32 C8 B32` in the score, F5 plays scene A
   for 16 bars, then B for 32, and so on, and stops after the last one. `loop` at the
   end repeats it. The calc shows each scene as it starts; the marks in the text don't

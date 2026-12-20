@@ -8,13 +8,16 @@
 // Groups: rustel has four stereo outputs, one each for synths, kick, bass and percussion,
 // so that BrickCollider's bc_score can mix them. An orbit goes to the output of its group.
 //
+// Blends: with the line "// blend: 1 2" in the score, lanes 1 and 2 don't stop and start at
+// once: the one fades for a bar while the other comes up. For lanes with a note on every bar.
+//
 // Songs: the same, with all the bars where the scenes of a song change.
 //
 // Versions: a copy of each score that was played, in history/NAME/, for Ctrl+P and
 // Ctrl+N on the calc.
 (
 var histDir = "/mnt/SDCARD/picoterm/history", keep = 50, maxNames = 500;
-var label, lastLine, parse, audible, compile, groupOf, groupsOf, noOrbits, groupOrbit = [3, 1, 2, 6];   // the orbits that gen.scd uses too
+var label, lastLine, parse, audible, blends, barSecs, compile, groupOf, groupsOf, noOrbits, groupOrbit = [3, 1, 2, 6];   // the orbits that gen.scd uses too
 var hist, load, write, same;
 
 // [indentation, label] if the line starts a lane, else nil
@@ -113,11 +116,23 @@ groupsOf = { |lines, lanes|
 	(lanes: all, routes: orbits, free: free)
 };
 
+// the lanes of "// blend: 1 2 3", counted from 0, and the length of a bar (setcps(134/240), or the clock's)
+blends = { |lines|
+	var m = lines.collect { |l| l.findRegexp("^ *// *blend *:([0-9 ]*)") }.detect(_.notEmpty);
+	if(m.isNil) { [] } { m[1][1].split($ ).reject(_.isEmpty).collect { |x| x.asInteger - 1 } }
+};
+barSecs = { |lines|
+	var m = lines.collect { |l| l.findRegexp("^ *setcps\\( *([0-9.]+) */ *([0-9.]+) *\\)") }.detect(_.notEmpty), cps;
+	cps = if(m.notNil) { m[1][1].asFloat / m[2][1].asFloat } { ~ptmClock !? { ~ptmClock.tempo } ? 0.5 };
+	cps.max(0.01).reciprocal
+};
+
 // What rustel gets. plan: for each lane [plays now, [bar, bar, ...]], the bars where
 // that changes. groups: the group of each lane if it needs an orbit for it, else nil. Returns (lines:, lineOf: the calc's line for each line or nil,
 // fix: how much further to the right the calc has the text of that line)
 compile = { |lines, lanes, plan, groups|
 	var out = List.new, lineOf = List.new, fix = List.new, starts = Dictionary.new, ends = Dictionary.new;
+	var blend = blends.(lines), secs = barSecs.(lines);
 	if(groups.isNil and: { plan.every { |p| p[1].isEmpty } } and: { plan.collect(_[0]).asArray == audible.(lanes) }) {
 		(lines: lines, lineOf: (0 .. lines.size - 1), fix: 0 ! lines.size)
 	} {
@@ -133,13 +148,22 @@ compile = { |lines, lanes, plan, groups|
 			out.add(l); lineOf.add(n); fix.add(d);
 			i = ends[n];
 			if(i.notNil and: { plan[i][1].notEmpty }) {
-				var on = plan[i][0], from, parts = List.new;
+				var on = plan[i][0], from, parts = List.new, soft = blend.includes(i), ins = List.new, outs = List.new, when;
+				if(soft) { var o = on; plan[i][1].do { |bar| (if(o) { outs } { ins }).add(bar); o = o.not } };
+				when = { |bars| "t=>" ++ bars.collect { |b| "(t>=" ++ b ++ "&&t<" ++ (b + 1) ++ ")" }.join("||") };
 				plan[i][1].do { |bar|
-					if(on) { parts.add(if(from.isNil) { "t<" ++ bar } { "(t>=" ++ from ++ "&&t<" ++ bar ++ ")" }) } { from = bar };
+					if(on) { parts.add(if(from.isNil) { "t<" ++ bar } { "(t>=" ++ from ++ "&&t<" ++ bar ++ ")" }) } { from = if(soft) { bar + 1 } { bar } };
 					on = on.not;
 				};
 				if(on) { parts.add("t>=" ++ from) };
-				out.add("  .filterWhen(t=>" ++ parts.join("||") ++ ")"); lineOf.add(nil); fix.add(0);
+				if(soft) {
+					// its first bar comes up, and it plays one more bar, which fades
+					parts = ["x=>x.filterWhen(t=>" ++ parts.join("||") ++ ")"];
+					if(ins.notEmpty) { parts = parts.add("x=>x.filterWhen(" ++ when.(ins) ++ ").attack(" ++ (secs * 0.6).round(0.001) ++ ")") };
+					if(outs.notEmpty) { parts = parts.add("x=>x.filterWhen(" ++ when.(outs) ++ ").decay(" ++ (secs * 1.3).round(0.001) ++ ").sustain(0)") };
+					out.add("  .layer(" ++ parts.join(",") ++ ")");
+				} { out.add("  .filterWhen(t=>" ++ parts.join("||") ++ ")") };
+				lineOf.add(nil); fix.add(0);
 			};
 			if(i.notNil and: { groups.notNil }) { out.add("  .orbit(" ++ groupOrbit[groups[i]] ++ ")"); lineOf.add(nil); fix.add(0) };
 		};
