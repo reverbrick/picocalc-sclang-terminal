@@ -112,24 +112,23 @@ usesOwn = { |lines|
 };
 // Another score, and one of the two has own recordings. Those are many bars long: rustel would
 // let the old one ring to its end, and the new one be silent until its next round. So the
-// old player gets no more notes and rings on in pair 3, which fades, while a new one starts
-// at bar 0. The new one stays out of pair 3 until then
+// old player plays on in pair 3, losing its low end, while a new one starts. At bar 0 of that
+// the old one stops and its last beat echoes away. The new one stays out of pair 3 until then
 fadeOld = {
 	if(fading) { (script ++ " endfade").systemCmd };   // the one before that: gone now
 	if(nIn >= 8) {
 		16.do { |o| ctl.("\"kind\":\"orbit_output\",\"orbit\":" ++ o ++ ",\"pair\":3") };
-		24.do { |i| ctl.("\"kind\":\"lane_mute\",\"lane\":" ++ i ++ ",\"muted\":true") };
 		fading = true; fades = fades + 1;
 		(script ++ " fade").systemCmd;
-		s.sendMsg("/n_set", node, \old, 1, \secs, 0);
-		{ |nr| SystemClock.sched(4, { { startFade.(nr) }.defer; nil }) }.(fades);   // if the new one doesn't play
+		s.sendMsg("/n_set", node, \old, 1, \sweep, 1, \beat, (0.25 / (seenCps ? 0.5)).clip(0.2, 1));
+		{ |nr| SystemClock.sched(12, { { startFade.(nr) }.defer; nil }) }.(fades);   // if the new one doesn't play
 	} { (script ++ " kill").systemCmd };
 	refire = false; song = nil; plan = nil; mix = nil; moved.clear; held.clear; pending.clear; ids = nil;
 };
 startFade = { |nr, wait = 0|
 	if(fading and: { nr == fades } and: { fadeFrom != nr }) {
 		fadeFrom = nr;
-		SystemClock.sched(wait, { if(fading and: { nr == fades }) { s.sendMsg("/n_set", node, \secs, fadeSecs, \old, 0) }; nil });
+		SystemClock.sched(wait, { if(fading and: { nr == fades }) { s.sendMsg("/n_set", node, \old, 0, \t_drop, 1) }; nil });
 		SystemClock.sched(wait + fadeSecs + 0.3, { { endFade.(nr) }.defer; nil });
 	}
 };
@@ -137,7 +136,7 @@ endFade = { |nr|
 	if(fading and: { nr == fades }) {
 		fading = false;
 		(script ++ " endfade").systemCmd;
-		s.sendMsg("/n_set", node, \old, 1, \secs, 0);
+		s.sendMsg("/n_set", node, \old, 1, \sweep, 0);
 		if(nIn >= 8 and: { File.exists(dir +/+ "pid") }) { route.().do { |g, o| ctl.("\"kind\":\"orbit_output\",\"orbit\":" ++ o ++ ",\"pair\":" ++ g) } };
 	}
 };
@@ -1004,8 +1003,14 @@ nIn = (script ++ " inputs").unixCmdGetStdOut.stripWhiteSpace.asInteger;
 hasIn = nIn >= 2;
 amp = { |x| if(hasIn) { s.sendMsg("/n_set", node, \amp, x) } };
 if(hasIn) {
-	SynthDef(\ptm_rustel, { |amp = 1, old = 1, secs = 0|   // old: pair 3, while a song fades
-		var ins = (nIn div: 2).min(4).collect { |g| In.ar(2 + (2 * g), 2) * if(g == 3) { VarLag.kr(old, secs) } { 1 } } * Lag.kr(amp, 0.005);
+	SynthDef(\ptm_rustel, { |amp = 1, old = 1, sweep = 0, beat = 0.5, t_drop = 0|   // all but amp: pair 3, while a song leaves
+		var leave = { |x|
+			var thin = HPF.ar(x, EnvGen.kr(Env([20, 350, 20], [3, 0.1], \exp, 1), sweep)), on = Lag.kr(sweep, 0.05);
+			// the last beat once more, and its echoes
+			var last = DelayC.ar(thin, 1, beat) * EnvGen.ar(Env([0, 1, 1, 0], [0.005, 1, 0.02]), t_drop, timeScale: beat * 0.97);
+			(((x * (1 - on)) + (thin * on)) * Lag.kr(old, 0.02)) + (LPF.ar(CombC.ar(last, 1, beat * 0.75, 3), 5000) * 0.6 * on)
+		};
+		var ins = (nIn div: 2).min(4).collect { |g| var x = In.ar(2 + (2 * g), 2); if(g == 3) { leave.(x) } { x } } * Lag.kr(amp, 0.005);
 		Out.ar(0, ins.sum);
 		if(nIn >= 8) { ins.do { |x, g| Out.ar(1012 + (2 * g), x) } };
 	}).send(s);

@@ -10,6 +10,8 @@
 //
 // Blends: with the line "// blend: 1 2" in the score, lanes 1 and 2 don't stop and start at
 // once: the one fades for a bar while the other comes up. For lanes with a note on every bar.
+// "// cut: 1" makes it short when lane 1 comes in (an eighth), and with "// echo: 2" the lane
+// that leaves for lane 2 is thrown into an echo after its first beat.
 //
 // Songs: the same, with all the bars where the scenes of a song change.
 //
@@ -117,8 +119,8 @@ groupsOf = { |lines, lanes|
 };
 
 // the lanes of "// blend: 1 2 3", counted from 0, and the length of a bar (setcps(134/240), or the clock's)
-blends = { |lines|
-	var m = lines.collect { |l| l.findRegexp("^ *// *blend *:([0-9 ]*)") }.detect(_.notEmpty);
+blends = { |lines, word = "blend"|
+	var m = lines.collect { |l| l.findRegexp("^ *// *" ++ word ++ " *:([0-9 ]*)") }.detect(_.notEmpty);
 	if(m.isNil) { [] } { m[1][1].split($ ).reject(_.isEmpty).collect { |x| x.asInteger - 1 } }
 };
 barSecs = { |lines|
@@ -132,7 +134,16 @@ barSecs = { |lines|
 // fix: how much further to the right the calc has the text of that line)
 compile = { |lines, lanes, plan, groups|
 	var out = List.new, lineOf = List.new, fix = List.new, starts = Dictionary.new, ends = Dictionary.new;
-	var blend = blends.(lines), secs = barSecs.(lines);
+	var blend = blends.(lines), secs = barSecs.(lines), short = blends.(lines, "cut"), throws = blends.(lines, "echo");
+	// how the blended lanes change on a bar: as the one that comes in wants it
+	var wayAt = { |bar|
+		var k = blend.detect { |j|
+			var on = plan[j] !? { plan[j][0] }, hit = false;
+			plan[j] !? { plan[j][1].do { |b| on = on.not; if(b == bar and: { on }) { hit = true } } };
+			hit
+		};
+		case { k.isNil } { \blend } { short.includes(k) } { \cut } { throws.includes(k) } { \echo } { \blend }
+	};
 	if(groups.isNil and: { plan.every { |p| p[1].isEmpty } } and: { plan.collect(_[0]).asArray == audible.(lanes) }) {
 		(lines: lines, lineOf: (0 .. lines.size - 1), fix: 0 ! lines.size)
 	} {
@@ -159,8 +170,14 @@ compile = { |lines, lanes, plan, groups|
 				if(soft) {
 					// its first bar comes up, and it plays one more bar, which fades
 					parts = ["x=>x.filterWhen(t=>" ++ parts.join("||") ++ ")"];
-					if(ins.notEmpty) { parts = parts.add("x=>x.filterWhen(" ++ when.(ins) ++ ").attack(" ++ (secs * 0.6).round(0.001) ++ ")") };
-					if(outs.notEmpty) { parts = parts.add("x=>x.filterWhen(" ++ when.(outs) ++ ").decay(" ++ (secs * 1.3).round(0.001) ++ ").sustain(0)") };
+					[\blend, \cut, \echo].do { |way|
+						var a = ins.select { |b| wayAt.(b) == way }, z = outs.select { |b| wayAt.(b) == way };
+						if(a.notEmpty) { parts = parts.add("x=>x.filterWhen(" ++ when.(a) ++ ").attack("
+							++ (secs * (blend: 0.6, cut: 0.005, echo: 0.2)[way]).round(0.001) ++ ")") };
+						if(z.notEmpty) { parts = parts.add("x=>x.filterWhen(" ++ when.(z) ++ ").decay("
+							++ (secs * (blend: 1.3, cut: 0.125, echo: 0.3)[way]).round(0.001) ++ ").sustain(0)"
+							++ if(way == \echo) { ".hpf(250).delay(.45).delaytime(" ++ (secs * 0.1875).round(0.0001) ++ ").delayfeedback(.6)" } { "" }) };
+					};
 					out.add("  .layer(" ++ parts.join(",") ++ ")");
 				} { out.add("  .filterWhen(t=>" ++ parts.join("||") ++ ")") };
 				lineOf.add(nil); fix.add(0);
