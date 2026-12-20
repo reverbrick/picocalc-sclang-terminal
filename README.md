@@ -243,6 +243,12 @@ More, such as muting lanes by number, is listed under
 - Playing doesn't save. A score with an error leaves the last good one playing,
   and the error shows in inverse below the score.
 - `samples("local:")` gives the score the banks in `/mnt/SDCARD/picoterm/samples`.
+  A score that names a bank from `/mnt/SDCARD/picoterm/own` gets that folder instead (your
+  own recordings; one folder can hold at most 2047 files). One score can't use both, and
+  changing between the two starts rustel again.
+  F5 or a scene key on another score, when one of the two has own recordings: the old one
+  gets no more notes and fades in 4 s (`fadeSecs` in rustel.scd), the new one starts at bar 0
+  in a second player. Between ordinary scores nothing changes.
 - The calc holds 120 lines of 116 plain ASCII characters. A bigger score isn't
   opened, because saving it would cut it short.
 - Mute and solo are Strudel's own marks, written into the score: `_bass:` is

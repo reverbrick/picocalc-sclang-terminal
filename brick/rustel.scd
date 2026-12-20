@@ -28,6 +28,8 @@ var logPath = dir +/+ "log", uiPath = dir +/+ "ui", maxFile = 500000, follow, re
 var lastLine, field, tick = 0;
 // the score rustel was given: its SHA-256 and where its lines start
 var rev, starts, texts, offset, lastDev = 0, pending = List.new, litAt = 0, lightUp, base94;
+// another song fades the one before: seconds, the number of the last fade, is one on?
+var fadeSecs = 4, fades = 0, fadeFrom = 0, fading = false, fadeOld, startFade, endFade, usesOwn, own = "/mnt/SDCARD/picoterm/own";
 var baseName, run, play, playText, show, shorten, err, failed = false;
 var ended, ctl, ctlPath = dir +/+ "ctl", hasIn, node = 2801, amp;
 var layout, wanted = Dictionary.new, askedAt = 0, waiting = false, serial = 0, slidersPath = "/tmp/picoterm/sliders";
@@ -100,7 +102,49 @@ play = { |lines, how = \play|
 		~ptmClock.tempo = bpm / 240; ("-> tempo " ++ bpm.round(0.1)).postln };
 	if(how == \hold and: { holdFast.(lines, new, ~rsLanes.whichPlay(new)) }) { nil } { playText.(lines, how) }
 };
+// does the score name a bank of own recordings (as rustel.sh's folder())?
+usesOwn = { |lines|
+	var banks = (own +/+ "*/").pathMatch.collect { |p| p.basename };
+	lines.any { |l|
+		var i = l.find("//");
+		(if(i.notNil) { l.keep(i) } { l }).findRegexp("[A-Za-z0-9_]+").any { |m| banks.includesEqual(m[1]) }
+	}
+};
+// Another score, and one of the two has own recordings. Those are many bars long: rustel would
+// let the old one ring to its end, and the new one be silent until its next round. So the
+// old player gets no more notes and rings on in pair 3, which fades, while a new one starts
+// at bar 0. The new one stays out of pair 3 until then
+fadeOld = {
+	if(fading) { (script ++ " endfade").systemCmd };   // the one before that: gone now
+	if(nIn >= 8) {
+		16.do { |o| ctl.("\"kind\":\"orbit_output\",\"orbit\":" ++ o ++ ",\"pair\":3") };
+		24.do { |i| ctl.("\"kind\":\"lane_mute\",\"lane\":" ++ i ++ ",\"muted\":true") };
+		fading = true; fades = fades + 1;
+		(script ++ " fade").systemCmd;
+		s.sendMsg("/n_set", node, \old, 1, \secs, 0);
+		{ |nr| SystemClock.sched(4, { { startFade.(nr) }.defer; nil }) }.(fades);   // if the new one doesn't play
+	} { (script ++ " kill").systemCmd };
+	refire = false; song = nil; plan = nil; mix = nil; moved.clear; held.clear; pending.clear; ids = nil;
+};
+startFade = { |nr, wait = 0|
+	if(fading and: { nr == fades } and: { fadeFrom != nr }) {
+		fadeFrom = nr;
+		SystemClock.sched(wait, { if(fading and: { nr == fades }) { s.sendMsg("/n_set", node, \secs, fadeSecs, \old, 0) }; nil });
+		SystemClock.sched(wait + fadeSecs + 0.3, { { endFade.(nr) }.defer; nil });
+	}
+};
+endFade = { |nr|
+	if(fading and: { nr == fades }) {
+		fading = false;
+		(script ++ " endfade").systemCmd;
+		s.sendMsg("/n_set", node, \old, 1, \secs, 0);
+		if(nIn >= 8 and: { File.exists(dir +/+ "pid") }) { route.().do { |g, o| ctl.("\"kind\":\"orbit_output\",\"orbit\":" ++ o ++ ",\"pair\":" ++ g) } };
+	}
+};
 playText = { |lines, how|
+	var other = if([\play, \scene].includes(how) and: { mix.notNil } and: { mix[\name] != ~rsOnCalc } and: { File.exists(dir +/+ "pid") }) {
+		if(usesOwn.(lines) or: { texts.notNil and: { usesOwn.(texts) } }) { fadeOld.() }
+	};
 	var running = File.exists(dir +/+ "pid"), new = ~rsLanes.parseLanes(lines), want = ~rsLanes.whichPlay(new), cyc = barNow.(), bar, old;
 	var x = ~rsSong.parseSong(lines, new.size), same, start, hold, full, was = rev, fresh = running.not, found;
 	// rustel still runs from before this file was loaded again: we don't know its bar, and
@@ -185,11 +229,12 @@ playText = { |lines, how|
 	run.("start " ++ ~ptmClock.tempo ++ " " ++ if(running.not) { route.().collect { |g, o| o.asString ++ ":" ++ g }.join(",") } { "" });
 };
 // the group of each of rustel's 16 orbits (0: the first output, also for what isn't assigned)
-route = { (0 .. 15).collect { |o| (routes !? { routes[\routes][o] }) ? 0 } };
+route = { (0 .. 15).collect { |o| var g = (routes !? { routes[\routes][o] }) ? 0; if(fading and: { g == 3 }) { 0 } { g } } };
 
 ~rsStop = { |now = false|
 	refire = false; song = nil; moved.clear; held.clear; ids = nil; clearFx.();
 	pending.clear; align = \off; dropSliders.();
+	if(now and: { fading }) { fading = false; run.("endfade") };
 	if(File.exists(dir +/+ "pid")) { run.(if(now) { "kill" } { "stop" }) }
 };
 
@@ -874,10 +919,13 @@ pollSong = { |now|
 // The settings of the score for BrickCollider's mixer, in a file that it looks at ten
 // times a second. A bit early, so that a new scene sounds new from its first beat
 pollMix = {
-	var cyc = barNow.(), part, scene, t, text;
-	if(mix.notNil and: { mix[\used] or: { mix[\was] == true } } and: { cyc.notNil } and: { File.exists(dir +/+ "pid") }) {
+	var cyc = barNow.(), part, scene, t, text, on = mix.notNil and: { cyc.notNil } and: { File.exists(dir +/+ "pid") };
+	if(on) {
 		cyc = cyc + (0.15 * (seenCps ? 0.5));
+		// also for a score without mixer settings: PARTS shows the scene that plays
 		if(mix[\next].notNil and: { cyc >= mix[\next][0] }) { mix[\scene] = mix[\next][1]; mix[\next] = nil };
+	};
+	if(on and: { mix[\used] or: { mix[\was] == true } }) {
 		scene = mix[\scene];
 		if(song.notNil) {
 			t = cyc - song[\start];
@@ -910,6 +958,8 @@ pollTempo = { |now|
 sync = { |cps, cycle, now|
 	var off, wait;
 	seenCycle = cycle; seenAt = now; seenCps = cps;
+	// a long sample is one report in many bars: this may be the only one for a while
+	if(fading) { startFade.(fades, cycle.neg.max(0) / cps) };
 	if(align != \off) {
 		seen = seen + 1;
 		if(absdif(cps, ~ptmClock.tempo) > 0.0002 and: { now - sentTempoAt > 1.5 }) {
@@ -954,8 +1004,8 @@ nIn = (script ++ " inputs").unixCmdGetStdOut.stripWhiteSpace.asInteger;
 hasIn = nIn >= 2;
 amp = { |x| if(hasIn) { s.sendMsg("/n_set", node, \amp, x) } };
 if(hasIn) {
-	SynthDef(\ptm_rustel, { |amp = 1|
-		var ins = (nIn div: 2).min(4).collect { |g| In.ar(2 + (2 * g), 2) } * Lag.kr(amp, 0.005);
+	SynthDef(\ptm_rustel, { |amp = 1, old = 1, secs = 0|   // old: pair 3, while a song fades
+		var ins = (nIn div: 2).min(4).collect { |g| In.ar(2 + (2 * g), 2) * if(g == 3) { VarLag.kr(old, secs) } { 1 } } * Lag.kr(amp, 0.005);
 		Out.ar(0, ins.sum);
 		if(nIn >= 8) { ins.do { |x, g| Out.ar(1012 + (2 * g), x) } };
 	}).send(s);
