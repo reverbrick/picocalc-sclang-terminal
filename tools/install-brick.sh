@@ -23,7 +23,7 @@ adb shell "chmod +x $DEST/picoterm.sh $DEST/rustel.sh"
 # the example pieces, unless one with that name is already there (never overwrite
 # a piece). This adb doesn't pass on exit codes, so the check prints its answer.
 adb shell "mkdir -p $DEST/pieces"
-for f in demo.txt first.strudel silk.strudel; do
+for f in demo.txt first.strudel silk.strudel tides.strudel undertow.strudel gravel.strudel; do
   case "$(adb shell "[ -e $DEST/pieces/$f ] && echo there || echo missing")" in
     *missing*) adb push "examples/$f" "$DEST/pieces/" | tail -1 ;;
   esac

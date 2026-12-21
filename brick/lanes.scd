@@ -8,13 +8,22 @@
 // Groups: rustel has four stereo outputs, one each for synths, kick, bass and percussion,
 // so that BrickCollider's bc_score can mix them. An orbit goes to the output of its group.
 //
+// Blends: with the line "// blend: 1 2" in the score, lanes 1 and 2 don't stop and start at
+// once: the one fades for a bar while the other comes up. For lanes with a note on every bar.
+// "// cut: 1" makes it short when lane 1 comes in (an eighth), and with "// echo: 2" the lane
+// that leaves for lane 2 is thrown into an echo after its first beat.
+//
+// Phrases: with "// phrase: 4" a scene key waits for the end of the 4 bars that play, and
+// the new scene starts at its own first bar: from then on every lane is played so much later.
+// Four numbers are for the scenes A to D. rustel.scd keeps when the scenes started (turn).
+//
 // Songs: the same, with all the bars where the scenes of a song change.
 //
 // Versions: a copy of each score that was played, in history/NAME/, for Ctrl+P and
 // Ctrl+N on the calc.
 (
-var histDir = "/mnt/SDCARD/picoterm/history", keep = 50, maxNames = 100;
-var label, lastLine, parse, audible, compile, groupOf, groupsOf, noOrbits, groupOrbit = [3, 1, 2, 6];   // the orbits that gen.scd uses too
+var histDir = "/mnt/SDCARD/picoterm/history", keep = 50, maxNames = 500;
+var label, lastLine, parse, audible, blends, phrase, barSecs, compile, groupOf, groupsOf, noOrbits, groupOrbit = [3, 1, 2, 6];   // the orbits that gen.scd uses too
 var hist, load, write, same;
 
 // [indentation, label] if the line starts a lane, else nil
@@ -113,12 +122,44 @@ groupsOf = { |lines, lanes|
 	(lanes: all, routes: orbits, free: free)
 };
 
+// the lanes of "// blend: 1 2 3", counted from 0, and the length of a bar (setcps(134/240), or the clock's)
+blends = { |lines, word = "blend"|
+	var m = lines.collect { |l| l.findRegexp("^ *// *" ++ word ++ " *:([0-9 ]*)") }.detect(_.notEmpty);
+	if(m.isNil) { [] } { m[1][1].split($ ).reject(_.isEmpty).collect { |x| x.asInteger - 1 } }
+};
+barSecs = { |lines|
+	var m = lines.collect { |l| l.findRegexp("^ *setcps\\( *([0-9.]+) */ *([0-9.]+) *\\)") }.detect(_.notEmpty), cps;
+	cps = if(m.notNil) { m[1][1].asFloat / m[2][1].asFloat } { ~ptmClock !? { ~ptmClock.tempo } ? 0.5 };
+	cps.max(0.01).reciprocal
+};
+
+// bars in a phrase of a scene (0 to 3, or nil), nil if the score doesn't say
+phrase = { |lines, scene|
+	var m = lines.collect { |l| l.findRegexp("^ *// *phrase *:([0-9 ]*)") }.detect(_.notEmpty), n;
+	if(m.notNil) {
+		n = m[1][1].split($ ).reject(_.isEmpty).collect(_.asInteger).select { |x| x > 0 };
+		if(n.isEmpty) { nil } { n.clipAt(scene ? 0) }
+	}
+};
+
+// turn: [bars the scene that plays is late, nil or the bar where the next one starts]
 // What rustel gets. plan: for each lane [plays now, [bar, bar, ...]], the bars where
 // that changes. groups: the group of each lane if it needs an orbit for it, else nil. Returns (lines:, lineOf: the calc's line for each line or nil,
 // fix: how much further to the right the calc has the text of that line)
-compile = { |lines, lanes, plan, groups|
+compile = { |lines, lanes, plan, groups, turn|
 	var out = List.new, lineOf = List.new, fix = List.new, starts = Dictionary.new, ends = Dictionary.new;
-	if(groups.isNil and: { plan.every { |p| p[1].isEmpty } } and: { plan.collect(_[0]).asArray == audible.(lanes) }) {
+	var blend = blends.(lines), secs = barSecs.(lines), short = blends.(lines, "cut"), throws = blends.(lines, "echo");
+	// how the blended lanes change on a bar: as the one that comes in wants it
+	var wayAt = { |bar|
+		var k = blend.detect { |j|
+			var on = plan[j] !? { plan[j][0] }, hit = false;
+			plan[j] !? { plan[j][1].do { |b| on = on.not; if(b == bar and: { on }) { hit = true } } };
+			hit
+		};
+		case { k.isNil } { \blend } { short.includes(k) } { \cut } { throws.includes(k) } { \echo } { \blend }
+	};
+	turn = turn ? [0, nil];
+	if(groups.isNil and: { turn == [0, nil] } and: { plan.every { |p| p[1].isEmpty } } and: { plan.collect(_[0]).asArray == audible.(lanes) }) {
 		(lines: lines, lineOf: (0 .. lines.size - 1), fix: 0 ! lines.size)
 	} {
 		lanes.do { |x, i| starts[x[\line]] = i; if(x[\last].notNil) { ends[x[\last]] = i } };
@@ -132,14 +173,38 @@ compile = { |lines, lanes, plan, groups|
 			};
 			out.add(l); lineOf.add(n); fix.add(d);
 			i = ends[n];
+			if(i.notNil and: { turn != [0, nil] } and: { plan[i][0] or: { plan[i][1].notEmpty } }) {
+				var to = turn[1], till;
+				if(to.isNil) { out.add("  .late(" ++ turn[0] ++ ")") } {
+					// a blended lane that leaves there plays one more bar as it was
+					till = to; if(blend.includes(i)) { var o = plan[i][0]; plan[i][1].do { |b| if(b == to and: { o }) { till = to + 1 }; o = o.not } };
+					out.add("  .layer(x=>x.late(" ++ turn[0] ++ ").filterWhen(t=>t<" ++ till ++ "),x=>x.late(" ++ to ++ ").filterWhen(t=>t>=" ++ till ++ "))");
+				};
+				lineOf.add(nil); fix.add(0);
+			};
 			if(i.notNil and: { plan[i][1].notEmpty }) {
-				var on = plan[i][0], from, parts = List.new;
+				var on = plan[i][0], from, parts = List.new, soft = blend.includes(i), ins = List.new, outs = List.new, when;
+				if(soft) { var o = on; plan[i][1].do { |bar| (if(o) { outs } { ins }).add(bar); o = o.not } };
+				when = { |bars| "t=>" ++ bars.collect { |b| "(t>=" ++ b ++ "&&t<" ++ (b + 1) ++ ")" }.join("||") };
 				plan[i][1].do { |bar|
-					if(on) { parts.add(if(from.isNil) { "t<" ++ bar } { "(t>=" ++ from ++ "&&t<" ++ bar ++ ")" }) } { from = bar };
+					if(on) { parts.add(if(from.isNil) { "t<" ++ bar } { "(t>=" ++ from ++ "&&t<" ++ bar ++ ")" }) } { from = if(soft) { bar + 1 } { bar } };
 					on = on.not;
 				};
 				if(on) { parts.add("t>=" ++ from) };
-				out.add("  .filterWhen(t=>" ++ parts.join("||") ++ ")"); lineOf.add(nil); fix.add(0);
+				if(soft) {
+					// its first bar comes up, and it plays one more bar, which fades
+					parts = ["x=>x.filterWhen(t=>" ++ parts.join("||") ++ ")"];
+					[\blend, \cut, \echo].do { |way|
+						var a = ins.select { |b| wayAt.(b) == way }, z = outs.select { |b| wayAt.(b) == way };
+						if(a.notEmpty) { parts = parts.add("x=>x.filterWhen(" ++ when.(a) ++ ").attack("
+							++ (secs * (blend: 0.6, cut: 0.005, echo: 0.2)[way]).round(0.001) ++ ")") };
+						if(z.notEmpty) { parts = parts.add("x=>x.filterWhen(" ++ when.(z) ++ ").decay("
+							++ (secs * (blend: 1.3, cut: 0.125, echo: 0.3)[way]).round(0.001) ++ ").sustain(0)"
+							++ if(way == \echo) { ".hpf(250).delay(.45).delaytime(" ++ (secs * 0.1875).round(0.0001) ++ ").delayfeedback(.6)" } { "" }) };
+					};
+					out.add("  .layer(" ++ parts.join(",") ++ ")");
+				} { out.add("  .filterWhen(t=>" ++ parts.join("||") ++ ")") };
+				lineOf.add(nil); fix.add(0);
 			};
 			if(i.notNil and: { groups.notNil }) { out.add("  .orbit(" ++ groupOrbit[groups[i]] ++ ")"); lineOf.add(nil); fix.add(0) };
 		};
@@ -164,13 +229,18 @@ compile = { |lines, lanes, plan, groups|
 };
 ~rsLanes = (parseLanes: { |self, lines| parse.(lines) }, whichPlay: { |self, lanes| audible.(lanes) },
 	groupsFor: { |self, lines, lanes| groupsOf.(lines, lanes) },
-	compileFor: { |self, lines, lanes, plan, groups| compile.(lines, lanes, plan, groups) });
+	phraseOf: { |self, lines, scene| phrase.(lines, scene) },
+	compileFor: { |self, lines, lanes, plan, groups, turn| compile.(lines, lanes, plan, groups, turn) });
 
 // ---------------------------------------------------------------- songs
 // "// song: A16 B32 C8 loop"           scenes for so many bars each
 // "// move bed lpf: 500 3000 64 at 16" a slider goes from 500 to 3000 in 64 bars, from
 //                                      bar 16 of the song on (without "at": from its start)
 // "// move bed lpf: 500 3000 B"        the same over each scene B
+// "// move synth_filt: 0 .4 B"         the same with a knob of BrickCollider's mixer, which
+//                                      goes back to where "mix" has it afterwards
+// "// mix: synth_fx .3 synth_duck .2"  settings of the mixer (and of its LFOs, mod1_dest...)
+// "// mix B: synth_fx .6"              what is different while scene B plays
 ~rsSong = (
 	// nil: neither in the score; a String: what is wrong; else
 	// (parts: [(name:, on: [lane plays?, ...], at:, bars:)], len:, loop:, moves: [(name:, from:, to:, spans: [[bar, bars]])])
@@ -214,6 +284,45 @@ compile = { |lines, lanes, plan, groups|
 		};
 		case { bad.notNil } { bad } { song.not and: { moves.isEmpty } } { nil }
 		{ (parts: parts.asArray, len: at, loop: loop, moves: moves.asArray) }
+	},
+	// the mixer settings of a score: (base: [[name, value], ...], a: ..., b: ...), and
+	// scenes: name -> the lanes that play in it
+	parseMix: { |self, lines, n|
+		var mix = (base: List.new, scenes: Dictionary.new);
+		lines.do { |l|
+			var m, w, key = \base;
+			l = l.toLower;
+			m = l.findRegexp("^ *// *scene +([a-d]) *:(.*)$");
+			if(m.notEmpty) { w = m[2][1].split($ ).reject(_.isEmpty).collect(_.asInteger); mix[\scenes][m[1][1].asSymbol] = (1 .. n).collect { |k| w.includes(k) } };
+			m = l.findRegexp("^ *// *mix *:(.*)$");
+			if(m.notEmpty) { w = m[1][1] } {
+				m = l.findRegexp("^ *// *mix +([a-d]) *:(.*)$"); w = nil;
+				if(m.notEmpty) { key = m[1][1].asSymbol; w = m[2][1] };
+			};
+			if(w.notNil) {
+				w = w.replace(",", " ").split($ ).reject(_.isEmpty);
+				mix[key] = mix[key] ? List.new;
+				w.pairsDo { |name, v| if(v.notNil) { mix[key].add([name, v]) } };
+			};
+		};
+		mix
+	},
+	isMixer: { |self, name| name.includes($_) or: { ["kick", "bass", "synth", "perc", "reverb", "amp", "filter"].includesEqual(name) } },
+	// The settings while `scene` (or nil) plays, t bars after the start of song x (or nil):
+	// [[name, value], ...]
+	mixAt: { |self, mix, scene, x, t|
+		var all = Dictionary.new, order = List.new;
+		var put = { |p| if(all[p[0]].isNil) { order.add(p[0]) }; all[p[0]] = p[1] };
+		mix[\base].do(put); (scene !? { mix[scene] }).do(put);
+		if(x.notNil and: { t.notNil }) {
+			if(x[\loop] and: { t >= 0 }) { t = t % x[\len] };
+			x[\moves].do { |m|
+				var span = m[\spans].detect { |s| t >= s[0] and: { t < (s[0] + s[1]) } };
+				if(span.notNil and: { self[\isMixer].(self, m[\name]) }) {
+					put.([m[\name], (m[\from] + ((m[\to] - m[\from]) * (t - span[0]) / span[1])).round(0.001).asString]) };
+			};
+		};
+		order.collect { |n| [n, all[n]] }.asArray
 	},
 	// the bar after the last one, or nil if it repeats (or has no scenes)
 	endBar: { |self, x, start| if(x[\loop] or: { x[\parts].isEmpty }) { nil } { start + x[\len] } },
@@ -285,7 +394,11 @@ write = { |h, i|
 	keepText: { |self, name, lines, live = false|
 		var h = load.(name), i = h[\texts].detectIndex { |t| same.(t, lines) }, n;
 		case
-		{ i.notNil } { h[\pos] = i; if(live.not) { h[\live] = false } }
+		{ i.notNil } {
+			h[\pos] = i;
+			// played again: it isn't among the oldest any more
+			if(live.not) { h[\live] = false; ("touch '" ++ (histDir +/+ name) ++ "'").unixCmd(postOutput: false) };
+		}
 		{ live and: { h[\live] } and: { h[\pos] == (h[\files].size - 1) } } {
 			h[\texts][h[\pos]] = lines.copy; h[\dirty] = true;
 		}
@@ -314,6 +427,11 @@ write = { |h, i|
 		h = load.(name); i = h[\pos] + d;
 		if(i < 0 or: { i >= h[\files].size }) { nil } { h[\pos] = i; h[\live] = false; [i + 1, h[\files].size, h[\texts][i]] }
 	},
+	// the last version of a score, nil if there is none
+	has: { |self, name| name.asString.notEmpty and: { name.asString.includes($/).not } and: { name.asString.beginsWith(".").not } and: { File.exists(histDir +/+ name) } },
+	lastText: { |self, name| if(self.has(name)) { load.(name)[\texts].last !? (_.copy) } },
+	// the scores played last, newest first
+	names: { (if(File.exists(histDir)) { ("ls -t " ++ histDir).unixCmdGetStdOut.split($\n).reject(_.isEmpty) } { [] }) },
 	// are there versions after this one?
 	hasNewer: { |self, name, lines|
 		var h = load.(name), i = h[\texts].detectIndex { |t| same.(t, lines) };

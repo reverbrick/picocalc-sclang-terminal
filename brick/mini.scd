@@ -35,7 +35,7 @@
 var drums = [\bd, \sd, \hh, \oh, \cp, \rim, \lt, \mt, \ht, \cb];
 var insts = (bass: 3, lead: 5, pad: 4, pluck: 5, bell: 6);  // default octaves
 var cmds = [\tempo, \hush, \stop, \play, \scale, \root, \tracks, \sounds, \set, \samples, \banks,
-	\mute, \unmute, \solo, \unsolo, \keep, \scene, \scenes, \piece, \song, \edit, \open, \pieces, \gen];
+	\mute, \unmute, \solo, \unsolo, \keep, \scene, \scenes, \piece, \song, \edit, \open, \pieces, \recent, \throw, \fill, \part, \gen, \help];
 var piecesDir = "/mnt/SDCARD/picoterm/pieces";
 var checkMini, atCycle, splitLine, piecePath, readPiece, readScene, runScene, keepScene, logLine, playSong, stopTrack, startTrack, cleanName;
 var optKeys = (amp: \amp, oct: \octave, cut: \cut, res: \res, rel: \rel, pan: \pan, legato: \legato,
@@ -46,7 +46,7 @@ var bankBuf, scanSamples, loadBanks, wordsOf;
 // Brick. While it's loaded, group g plays to audio bus 1000 + 2g and reads its knobs
 // from control buses 16000 + 4g; otherwise tracks play straight to the output.
 var groupOf = (bass: 1, lead: 2, pad: 3, pluck: 4, bell: 5), routeKeys, patchFile = "/tmp/brickcollider/patch", minisPath = "/tmp/picoterm/minis";
-var isTrack, isMiniLine, err, parseLine, playTrack, defs;
+var isTrack, isMiniLine, help, hasFile, err, parseLine, playTrack, defs;
 
 // ---------------------------------------------------------------- sounds
 defs = [
@@ -345,7 +345,11 @@ parseLine = { |line|
 	}
 	{ w == "tempo" } {
 		if(rest.isEmpty) { "tempo " ++ (~ptmClock.tempo * 240).round(0.1) } {
-			~ptmClock.tempo = rest[0].asFloat.clip(20, 300) / 240; "tempo " ++ rest[0]
+			var bpm = rest[0].asFloat.clip(20, 300).round(0.1);
+			~ptmClock.tempo = bpm / 240;
+			if(bpm.frac < 0.05) { bpm = bpm.round.asInteger };
+			if(~rsOnCalc.notNil and: { ~pt.notNil }) { ~pt[\tempo].(bpm) };   // the score keeps it
+			"tempo " ++ bpm
 		}
 	}
 	{ w == "hush" } { ~ptmSong !? { ~ptmSong.stop; ~ptmSong = nil }; ~ptmTracks.keysDo(stopTrack); ~ptmMuted.clear; ~ptmSolo = nil; ~rsStop.value; "hush" }
@@ -394,14 +398,35 @@ parseLine = { |line|
 		var names = readPiece.().select { |l| l.beginsWith("scene ") }.collect { |l| l.split($ ).reject(_.isEmpty)[1] };
 		names.join(" ").postln; "piece " ++ ~ptmPiece ++ ": " ++ names.size ++ " scenes"
 	}
-	{ w == "open" or: { w == "piece" and: { rest.notEmpty } } } { if(rest.isEmpty) { err.("open NAME") } { ~ptmOpen.(rest[0]) } }
+	{ w == "open" or: { w == "piece" and: { rest.notEmpty } } } {
+		var n = rest[0];
+		// a number from the last `pieces`, unless a file has that name
+		if(n.notNil and: { n.every(_.isDecDigit) } and: { ~ptmListed.notNil } and: { hasFile.(n, ".txt").not } and: { hasFile.(n, ".strudel").not }) {
+			n = ~ptmListed[n.asInteger - 1] ?? { err.("open " ++ rest[0] ++ ": the last list has " ++ ~ptmListed.size); nil } };
+		case { rest.isEmpty } { err.("open NAME, or pieces for the list") } { n.isNil } { "error" } { ~ptmOpen.(n) }
+	}
 	{ w == "piece" } { "piece " ++ ~ptmPiece }
 	{ w == "pieces" } {
-		var names = PathName(piecesDir).files.select { |p| p.extension == "txt" }.collect(_.fileNameWithoutExtension).sort;
-		if(~rsOpen.notNil) { names = names ++ PathName(piecesDir).files.select { |p| p.extension == "strudel" }.collect(_.fileName).sort };
-		names.join(" ").postln; names.size.asString ++ " pieces"
+		// newest first, numbered (open 3), only those with WORD in the name; lines as wide as the screen
+		var all = ~ptmNames.(), names = if(rest.isEmpty) { all } { all.select { |n| n.toLower.contains(rest[0].toLower) } }, line = "";
+		~ptmListed = names;
+		names.keep(60).do { |n, i| var x = (i + 1).asString ++ " " ++ n;
+			if(line.size + x.size + 2 > 50) { line.postln; line = "" }; line = if(line.isEmpty) { x } { line ++ "  " ++ x } };
+		if(line.notEmpty) { line.postln };
+		if(names.size > 60) { ("... " ++ (names.size - 60) ++ " more: pieces WORD shows those with WORD").postln };
+		names.size.asString ++ " of " ++ all.size ++ ": open NUMBER or open NAME (Tab completes)"
 	}
+	{ w == "recent" } { if(~rsRecent.isNil) { err.("recent needs rustel on the Brick") } { ~rsRecent.(rest[0]) } }
+	{ w == "throw" } { if(~rsThrow.isNil) { err.("throw needs rustel on the Brick") } { ~rsThrow.(rest[0]) } }
+	{ w == "fill" } { if(~rsFill.isNil) { err.("fill needs rustel on the Brick") } { ~rsFill.(rest[0]) } }
+	{ w == "part" } { if(~rsPart.isNil) { err.("part needs rustel on the Brick") } { ~rsPart.((rest[0] ? "0").asInteger) } }
 	{ w == "gen" } { if(~gen.isNil) { err.("gen needs rustel on the Brick") } { ~gen.(rest) } }
+	{ w == "help" } {
+		var topic = (rest[0] ? "help").asSymbol;
+		if(help[topic].isNil) { err.("help: " ++ help.keys.asArray.sort.reject(_ == \help).join(" ")) } {
+			help[topic].do(_.postln); if(topic == \help) { "help TOPIC" } { "help " ++ topic }
+		}
+	}
 	{ w == "song" } { playSong.(rest) }
 	{ w == "edit" } {
 		var n = (rest[0] ? "").asSymbol, lines;
@@ -419,7 +444,86 @@ parseLine = { |line|
 	}
 };
 
+// ---------------------------------------------------------------- help
+// For the calc's screen: lines of 40 characters at most, and at most 14 of them
+help = (
+	help: [
+		"open tides      open a score, then F5",
+		"pieces          all scores and pieces",
+		"recent          played last, saved or not",
+		"gen dub         write a new score",
+		"gen song dub    write a whole track",
+		"tempo 120       change the speed",
+		"hush            stop everything (F4)",
+		"Esc: from a score to this line and back",
+		"close: leave it    Ctrl+S: save it",
+		"More: help gen, help keys, help mix,",
+		"      help mini"
+	],
+	gen: [
+		"gen STYLE       a new loop",
+		"gen song STYLE  a new track with parts",
+		"gen STYLE 7802  that number again",
+		"gen same        new one, same style",
+		"gen like        a variation",
+		"gen back        the one before",
+		"Styles: silk broken half haze",
+		"        dub acid wonk steps",
+		"        garage (or 2step: it swings)",
+		"        techno triphop",
+		"Each has its tempo; tempo 130 changes it"
+	],
+	keys: [
+		"In a score:",
+		"F5        play, or update",
+		"F4        stop       Esc  command line",
+		"Ctrl+S    save       Ctrl+Z  undo",
+		"Shift+F2  new one, same style",
+		"Shift+F3  variation",
+		"Shift+F4  the one before",
+		"Alt+1     mute lane 1 on the bar",
+		"Ctrl+1    the same, at once",
+		"Ctrl+D    write the lane anew",
+		"Ctrl+Q W E R  scene A B C D",
+		"Ctrl+T    throw the lane into the delay",
+		"Ctrl+F    a fill up to the next bar",
+		"Ctrl+A    keep this lane, Ctrl+X: new",
+		"          ones for all the others",
+		"Ctrl+Y    I like it    Ctrl+V  I don't",
+		"Ctrl+P N  version before, after",
+		"Tab       next number, then arrows"
+	],
+	mix: [
+		"On the Brick: L1/R1 page, 16 knobs.",
+		"In a score, then F5:",
+		"// mix: synth_fx .6 delay_fb .5",
+		"// mix D: reverb .5        in scene D",
+		"// move synth_filt: -.5 0 D",
+		"kick bass synth perc       0 to 1",
+		"and each with _filt        -1 to 1",
+		"  _drive _fx               0 to 1",
+		"delay_time d8th  delay_fb  delay_mix",
+		"delay_drive  delay_wow     tape echo",
+		"delay_fine   time between the notes (.5 exact)",
+		"glue                       0 to 1",
+		"reverb  rev_size  synth_duck",
+		"mod1_dest synth_filt  mod1_rate .1",
+		"mod1_shape drift  mod1_depth .3"
+	],
+	mini: [
+		"d1 bd ~ sd ~    a drum track, d1 to d9",
+		"bass 0 ~ 3 5    notes, by scale degree",
+		"d2 hh*8 # amp 0.2     with options",
+		"stop d2   play d2   mute d2   solo d2",
+		"scale minor     root 2",
+		"tracks          what plays",
+		"sounds          what there is",
+		"banks b         samples starting with b"
+	]
+);
+
 // ---------------------------------------------------------------- pieces
+hasFile = { |name, ext| name.asString.notEmpty and: { name.asString.includes($/).not } and: { File.exists(piecesDir +/+ name ++ ext) } };
 cleanName = { |n| n.asString.select { |c| c.isAlphaNum or: { "_-".includes(c) } } };
 piecePath = { |name| if(File.exists(piecesDir).not) { ("mkdir -p " ++ piecesDir.shellQuote).systemCmd }; piecesDir +/+ (name ? ~ptmPiece) ++ ".txt" };
 readPiece = { |name| var p = piecePath.(name); if(File.exists(p)) { File.readAllString(p).split($\n).collect { |l| l.reject { |c| c == $\r } } } { [] } };
@@ -478,7 +582,10 @@ keepScene = { |name|
 };
 // open a piece: it becomes the current one, and the calc shows it (piece view)
 ~ptmOpen = { |name|
-	var lines, p, score = ~rsIs !? { ~rsIs.(name) } ? false;
+	var lines, p, score;
+	// a score's name is enough, unless there is a piece called the same
+	if(~rsIs.notNil and: { hasFile.(name, ".txt").not } and: { hasFile.(name, ".strudel") or: { ~rsHist !? { ~rsHist.has(name) } ? false } }) { name = name.asString ++ ".strudel" };
+	score = ~rsIs !? { ~rsIs.(name) } ? false;
 	name = if(score) { name } { cleanName.(name) };
 	case { score } { ~rsOpen.(name) }   // NAME.strudel: rustel.scd
 	{ name.isEmpty } { err.("open NAME") } {
@@ -492,6 +599,40 @@ keepScene = { |name|
 		logLine.("open " ++ name);
 		"open " ++ name ++ ": " ++ lines.size ++ " lines"
 	}
+};
+// scores and pieces, newest first, each name once
+~ptmNames = {
+	var files = PathName(piecesDir).files.select { |p| ["strudel", "txt"].includesEqual(p.extension) }, out = List.new;
+	files.sort { |a, b| File.mtime(a.fullPath) > File.mtime(b.fullPath) }.do { |p| var n = p.fileNameWithoutExtension; if(out.includesEqual(n).not) { out.add(n) } };
+	out.asArray
+};
+// Tab on the calc after open or gen (a Q frame): one name that fits fills the line, several
+// fill in what they share and are shown (at most 5 lines)
+~ptmComplete = { |line|
+	var words = line.split($ ).reject(_.isEmpty), cmd = words[0] ? "", pre, lead, pool, hits, common, out, shown = "", n = 0;
+	if(words.size > 1 and: { line.endsWith(" ").not }) { pre = words.last; lead = words.drop(-1) } { pre = ""; lead = words };
+	pool = case
+	{ cmd == "open" and: { lead.size == 1 } } { ~ptmNames.() }
+	{ cmd == "gen" and: { lead.size == 1 } } { ["song", "same"] ++ (~genStyles ? []).collect(_.asString) }
+	{ cmd == "gen" and: { lead == ["gen", "song"] } } { (~genStyles ? []).collect(_.asString) }
+	{ nil };
+	if(pool.notNil) {
+		hits = if(pre.isEmpty) { pool } { pool.select { |x| x.toLower.beginsWith(pre.toLower) } };   // beginsWith("") is false
+		if(hits.isEmpty) { hits = pool.select { |x| x.toLower.contains(pre.toLower) } };
+		case
+		{ hits.isEmpty } { ("no name with " ++ pre).postln }
+		{ hits.size == 1 } { out = (lead ++ [hits[0]]).join(" ") ++ if(cmd == "gen") { " " } { "" } }
+		{
+			common = hits[0];
+			hits.do { |x| while { common.notEmpty and: { x.toLower.beginsWith(common.toLower).not } } { common = common.drop(-1) } };
+			if(common.size > pre.size) { out = (lead ++ [common]).join(" ") };
+			hits.do { |x| if(n < 5) { if(shown.size + x.size + 2 > 50) { shown.postln; shown = ""; n = n + 1 }; shown = if(shown.isEmpty) { x } { shown ++ "  " ++ x } } };
+			if(n < 5 and: { shown.notEmpty }) { shown.postln };
+			if(hits.size > 25) { ("" ++ hits.size ++ " fit: type more letters").postln };
+		};
+		if(out.notNil and: { ~pt.notNil }) { ~pt[\edit].([out]) };
+	};
+	nil
 };
 // a piece saved from the calc: "name\nline\nline..."
 ~ptmSave = { |body|
