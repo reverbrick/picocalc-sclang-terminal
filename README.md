@@ -18,8 +18,10 @@ brick/picoterm.scd       Brick: server setup + serial bridge, inside sclang
 brick/mini.scd           Brick: one-line track grammar (Tidal mini-notation) + sound kit
 brick/picoterm.sh        Brick: start / stop / status / upload / eval / log
 tools/install-brick.sh   push everything to the Brick over adb, with Pmini
+tools/backup-scores.sh   copy the scores, their history and the recordings from the Brick
 tools/push-samples.sh    copy your own sample banks to the Brick and rescan
 tools/install-dirt-samples.sh  put Tidal's Dirt-Samples on the Brick's card
+tools/push-packs.sh      put drum machines and instruments for gen on the Brick's card
 host/picoterm_host.py    Linux host: bridge, test host, uploader; reference protocol implementation
 PROTOCOL.md              the serial protocol
 ```
@@ -90,6 +92,17 @@ The steps are the same as `--upload` below (Ctrl+C, `AUTOSAVE`, list back and
 compare, `RUN`), done by the bridge itself. It pauses while uploading and
 reconnects when picoterm's heartbeat comes back.
 
+Your scores and pieces exist only on the Brick's SD card. Copy them to a computer now
+and then:
+
+```
+tools/backup-scores.sh        # to ~/picoterm-backup
+```
+
+It takes the scores and pieces, their versions, BrickCollider's sets and its recordings,
+and checks each copy. The folder is a local git repository; nothing in it is ever
+deleted.
+
 ## Live coding with one-line tracks (mini)
 
 Typing SuperCollider on the PicoCalc is slow, so picoterm adds a short
@@ -108,6 +121,7 @@ lead2 0 2 4 [7 9] # oct 6    a second lead
 scale minor | root 2         for all melodic tracks
 stop d2 | play d2 | hush     stop / restart / stop all tracks
 tracks | sounds              list them
+help                         the main commands; help gen, keys, mix, mini
 set cutoff 0.4               /n_set on BrickCollider's patch (group 1), raw value
 ```
 
@@ -129,9 +143,9 @@ lines, with blank lines between paragraphs. A paragraph that starts with
 [examples/demo.txt](examples/demo.txt).
 
 **Open a piece** from BrickCollider's PROGRAMS → PATCHES list (pieces come
-after the patches; A opens one), or type `open NAME` on the calc. A new name
+after the patches; A opens one), or type `open NAME` on the calc (a score doesn't need its `.strudel`). A new name
 makes a new piece. The calc switches to its piece view: the piece fills the
-screen, with the last output lines below it.
+screen, with the last output lines and a command line below it.
 
 | Key (piece view) | Does |
 |---|---|
@@ -140,8 +154,15 @@ screen, with the last output lines below it.
 | F5 | fire the whole piece: every line plays, tracks not in it stop |
 | Enter, arrows, PgUp/PgDn | edit and move, as a text editor |
 | Shift+F1 or Ctrl+S | save the piece to the Brick (`*` in the status bar = unsaved) |
-| Esc | leave the piece view (asks once if unsaved) |
+| Esc | to the command line below the piece, and back (next paragraph) |
 | F3, F4 | stop-all, hush |
+
+**The command line.** Esc goes from the piece or score to the line at the bottom of the
+screen: type any command or SuperCollider code there and Enter runs it, while the score
+stays open above. Up and Down bring back earlier commands, PgUp and PgDn scroll the
+output. The F keys, the mutes and Ctrl+S work from there too. Esc, or Tab for the next
+number, goes back to the score, where you left it. `close` closes the score and gives
+the whole screen to the shell. `close`, `open` and `gen` ask once if it has unsaved changes.
 
 Every combination is listed under [All key combinations](#all-key-combinations).
 
@@ -222,15 +243,50 @@ More, such as muting lanes by number, is listed under
 - Playing doesn't save. A score with an error leaves the last good one playing,
   and the error shows in inverse below the score.
 - `samples("local:")` gives the score the banks in `/mnt/SDCARD/picoterm/samples`.
+  A score that names a bank from `/mnt/SDCARD/picoterm/own` gets that folder instead (your
+  own recordings; one folder can hold at most 2047 files). One score can't use both, and
+  changing between the two starts rustel again.
+  F5 or a scene key on another score, when one of the two has own recordings: the old one
+  gets no more notes and fades in 4 s (`fadeSecs` in rustel.scd), the new one starts at bar 0
+  in a second player. Between ordinary scores nothing changes.
 - The calc holds 120 lines of 116 plain ASCII characters. A bigger score isn't
   opened, because saving it would cut it short.
 - Mute and solo are Strudel's own marks, written into the score: `_bass:` is
   muted, and while any lane is marked `Sbass:` only such lanes play. While a
   score plays, lanes start and stop on the next bar (the one after, if it is less
-  than 0.7 s away). The hold keys work at once.
+  than 0.7 s away). Ctrl+1 to 9 work at once.
 - **Scenes.** Four sets of lanes, A to D, for switching on the bar. They are kept
   in the score as comments, `// scene A: 1 2 5`, with the lanes counted from the top:
   if you add or remove a lane, store them again.
+- **Blends.** With the line `// blend: 1 2` in the score, lanes 1 and 2 fade into each
+  other for a bar when a scene changes, and the rest still switches on the beat. For lanes
+  with a note on every bar. `// cut: 1 3` makes the change short whenever lane 1 or 3 comes
+  in, for sets with a kick. `// echo: 2 4` throws the old lane into an echo when lane 2 or
+  4 comes in, for sets without one. Both only count for lanes that are in `blend`.
+- **Phrases.** With the line `// phrase: 4` in the score, a scene key waits until the 4
+  bars that play are over, and the new scene starts at its first bar. The same key once
+  more: on the next bar. The key of the scene that still plays: it stays. `// phrase: 7 7 2 7`
+  gives scenes A to D their own length.
+- **Songs.** With the line `// song: A16 B32 C8 B32` in the score, F5 plays scene A
+  for 16 bars, then B for 32, and so on, and stops after the last one. `loop` at the
+  end repeats it. The calc shows each scene as it starts; the marks in the text don't
+  change. A mute or solo during a song changes only the lanes whose mark changed, and
+  they follow the song again when you take it back. A scene key takes over: the order
+  ends, and F5 starts the song again from its first bar. F5 while the song plays sends
+  your changes and the song goes on; for a new start, F4 and then F5.
+- **Moving sliders.** `// move bed lpf: 500 3000 64` takes the slider `bed lpf` (the
+  name on the Brick's SCORE page) from 500 to 3000 in 64 bars, from the first bar on;
+  `// move bed lpf: 500 3000 64 at 16` from bar 16 on, and `// move bed lpf: 500 3000 B`
+  over each scene B of the song. Filters move evenly in octaves, everything else in a
+  straight line. The number in the text stays as it is. Turn the knob on the Brick and
+  it's yours until the score is stopped. It works without a song, too.
+- **Nothing you played is lost.** `recent` lists the scores played last, `recent dub` those
+  whose names start so; `*` marks the ones never saved. `open NAME` opens them too, and
+  Ctrl+S makes them files. The Brick keeps 500 scores.
+- **Tempo.** A score from `gen` has a line `// tempo 84 (made for 78 to 92)`. F5 sets that
+  tempo, unless mini tracks are playing. `tempo 88` puts the new number in the line, so
+  Ctrl+S keeps it. `gen` stays at the tempo you have if it suits the style. A score with
+  `setcps(...)` keeps its tempo there.
 - **Versions.** The Brick keeps a copy each time you play or save a score, in
   `/mnt/SDCARD/picoterm/history/NAME` (the last 50; changes made while it plays
   count as one). Going back or forward keeps what is on the screen too, and if the
@@ -238,11 +294,52 @@ More, such as muting lanes by number, is listed under
 - **A new lane.** In a score from `gen`, Ctrl+D replaces the lane around the cursor
   by a new one that fits the others as they are now. Its sliders and its mute stay.
   The kick and the snare keep their steps and get another sound.
+- **Throw and fill.** Ctrl+T sends the group of the lane around the cursor (kick, bass,
+  synth or percussion) into the delay until the end of the bar. Ctrl+F plays a fill in the
+  last half of the bar: without kick and bass, the last beat repeated, or both; the next bar
+  starts as always. Also `throw bass`, `fill drop`, `fill repeat`. Both need `bc_score`.
+- **Keep some lanes, change the rest.** Ctrl+X writes new lanes for all but those in the line
+  `// keep: kick bass`, and Ctrl+A puts the lane around the cursor into that line or takes
+  it out. Without the line, kick and bass are kept. Ctrl+P brings the old lanes back.
+- **Parts on the Brick.** With a score open, SELECT on the Brick shows its PARTS: the parts of
+  the song with the one that plays and how many bars are left, and in the last row scenes A
+  to D. A (or `part 3` on the calc) goes to a part from the next bar on, L1 and R1 to the
+  one before or after. Knobs turned for a scene: START twice on it writes them into the
+  score as its `// mix D:` line. X goes on to PATCHES and the mixer's own SETS.
 - **Sliders on the Brick.** Each `slider(value, min, max, step)` of the playing
   score, such as `.lpf(slider(800, 100, 4000, 10))`, gets a cell on
-  BrickCollider's SCORE page, named after its lane and what it controls. A move
+  BrickCollider's SCORE page, named after its lane and what it controls (a `$:`
+  lane takes its name from a comment above it, such as `// kick: four to the floor`).
+  A move
   on the Brick also changes the number in the text on the calc, so Ctrl+S keeps
   it. It stays out of the text if you have since changed that number yourself.
+- **Four groups on the Brick.** Rustel has four stereo outputs, and each lane plays
+  into the one of its group: kick, bass, synth or percussion. The name decides: the
+  label, for `$:` the name in the comment above it, else the sound (`bd`, `hh`, ...).
+  Whatever isn't recognised is a synth. BrickCollider's mixer `bc_score`, which loads
+  when a score is opened, has per group a level, filter, drive and effects send, and
+  makes the kick duck the others. Lanes on the same `.orbit()` share their effects and
+  so also the group, the first lane's. In a score without any orbits, rustel gets one
+  added per group; the text on the calc doesn't change. It needs a BrickCollider with
+  `bc_score` and eight inputs, and rustel with the `orbit_output` patch. Without them
+  the score sounds the same, unmixed.
+- **The mixer is part of the score.** With lines like these a score sets BrickCollider's
+  `bc_score` itself:
+
+  ```
+  // mix: synth_fx .4 synth_duck .15 delay_time d8th
+  // mix D: synth_fx .7 reverb .5
+  // move synth_filt: -.45 0 D
+  // mix: mod1_dest synth_filt mod1_shape drift mod1_rate .06 mod1_depth -.12
+  ```
+
+  `mix` is set when the score starts, `mix D` is what differs while scene D plays (in a
+  song, or after its scene key), and `move` turns a knob over bars or over each scene D;
+  after that it goes back to where `mix` has it. Names and values are the ones on the
+  Brick's screen, so a filter goes from -1 (low-pass) over 0 (off) to 1 (high-pass).
+  `mod1` to `mod4` are the LFOs of the MOD page. A knob you turn yourself is yours until
+  the score starts again. A start puts everything that the score doesn't name on its
+  default; a score without such lines leaves the mixer alone.
 - **Tempo and bar are shared** with the mini tracks. `tempo 130` changes the
   playing score, and a `setcps(...)` in the score sets the tempo of the mini
   tracks each time it's played. If mini tracks are playing, a new score stays
@@ -264,6 +361,9 @@ a score is already playing, the new one takes over by itself.
 ```
 gen                          a new score in any style
 gen silk                     styles: silk, broken, half, haze
+gen dub                      made for the Brick's mixer: dub, acid, wonk, steps,
+                             garage (or `gen 2step`), techno, triphop
+gen song dub                 a whole track: intro, build, drop, break, drop, end
 gen same                     a new one in the same style        (Shift+F2)
 gen like                     a variation: same kick, key and bass notes,
                              other chords, pulse and small sounds (Shift+F3)
@@ -282,14 +382,61 @@ gen silk 4821b               this score again: its first line has style and seed
   4. Small sounds only take steps with no kick or snare on them, and in all styles
      but silk no bass either.
   5. Everything but kick and bass is high-passed.
-- Seven sliders (filters and levels) are on BrickCollider's SCORE page, for a slow
+- **Sounds.** Each score has one drum machine (909, 808, LinnDrum, SP-12 and 10 more) and
+  one family of small sounds (wood, metal, glass, mouth or glitch). Chords, arpeggios,
+  pulses, pads and voices come from a synth or from an instrument, such as an electric
+  piano, an organ or a kalimba. All are set to the same level. Ctrl+D on a lane tries
+  another sound too. The drum machines and instruments are two of rustel's packs, which
+  `tools/push-packs.sh` puts on the card (350 MB); without them gen uses Dirt-Samples
+  and synths only. A number from before this version has the same notes, other sounds.
+- `dub`, `acid`, `wonk`, `steps`, `garage`, `techno` and `triphop` leave delay and reverb to the Brick and bring
+  `// mix` lines with sends, a little ducking and a slow LFO:
+  - `dub`: a short chord into a long delay, deep bass between the kicks.
+  - `acid`: a line with its cutoff, resonance and envelope on sliders; the kick has the
+    sub.
+  - `wonk`: broken kick, an FM bass, an arpeggio against the beat and a vowel choir.
+  - `steps`: half-time, long sub, and a break cut in 8 without its lows (needs
+    Dirt-Samples).
+  - `garage` (`gen 2step`): 2-step. No kick on the second beat, swung 16ths, an organ off
+    the beat, a warm moving bass and a cut-up vowel voice. The line `const swing = .2` sets
+    the swing of all lanes: 0 is straight, .33 is triplets. Tab to it and use the arrows.
+  - `techno`: a distorted kick and a rumbling bass between the beats, a distorted chord into
+    a dub delay close to its own feedback, and a sequence of 3 to 7 notes against the 16
+    steps. Turn DELAY_FB, DELAY_DRIVE and the `fm` of the sequence.
+  - `triphop`: 78 to 92. A break slowed down to the
+    tempo, a worn snare, a sub, electric piano or strings, a lead of two short calls that
+    the tape echo answers, and the crackle of a record.
+  - `delay_drive`, `delay_wow` and `glue` need BrickCollider's bc_score with these controls:
+    tape saturation in the feedback of the delay, the wobble of the tape, and compression
+    with soft saturation on the whole mix.
+- **Your taste.** Ctrl+Y on a score: you like it, Ctrl+V: you don't. `gen` then looks at five
+  new scores and takes the one with more of the sounds and rhythms you liked, and every
+  fifth time just any. A number still gives the same score. The file is
+  `/mnt/SDCARD/picoterm/taste.txt`; delete it to start again.
+- `gen song` works with every style. It adds four scenes, their order (about 4 to 6
+  minutes) and moves. There are 15 orders: long builds for silk, dub, acid and techno,
+  short parts for half, haze and triphop. What the intro, the build and the break leave out
+  differs too, and so do the moves, such as the main filter that opens in the build. Scene keys take over at
+  any time.
+- Around seven sliders (filters and levels) are on BrickCollider's SCORE page, for a slow
   build.
-- Note lengths are made for the tempo at that moment. The second line says which
-  tempo suits the style. After a change of tempo, `gen` and the style and seed
-  write the same score with fitting lengths.
+- Note lengths are made for the tempo in the second line, which also says what suits the
+  style. After a change of tempo, `gen` and the style and seed write the same score with
+  fitting lengths.
 - It is picoterm's own generator (`brick/gen.scd`); the idea comes from the
   generator in rustel's Studio. `examples/silk.strudel` is a hand-made score of the
   same kind.
+
+### Showcase tracks
+
+Three tracks in `examples/`, each a song of 4 to 5 minutes that uses scenes, moves, sends,
+ducking and the LFOs. F5 plays them through; every lane has its knobs on the SCORE page.
+
+| Score | |
+|---|---|
+| `tides` | 115 BPM, F minor. Straight kick, a bass in its gaps, a vowel voice; the break swims in the delay |
+| `undertow` | 118 BPM, E minor. Dub techno: one chord, and the delay's feedback rises through the break |
+| `gravel` | 126 BPM, G minor. Broken kick, a talking bass, rave stabs and a cut-up break (needs Dirt-Samples) |
 
 ### Samples
 
@@ -412,10 +559,16 @@ Keys marked ¹ need the patched keyboard firmware 1.F (see below).
 | Ctrl+O | score | solo that lane, or take the solo off |
 | Alt+1 to 9 ¹ | score | mute or unmute lane 1 to 9, counted from the top |
 | Alt+Shift+1 to 9 ¹ | score | solo lane 1 to 9, or take the solo off |
-| Ctrl+1 to 9, held ¹ | score | mute the lane until you let go; a muted lane plays instead |
+| Ctrl+1 to 9 ¹ | score | the same as Alt+1 to 9, without waiting for the bar |
+| Esc | piece, score | to the command line, and back |
 | Ctrl+Q, W, E, R | score | play scene A, B, C, D |
 | Ctrl+K, then one of those | score | store which lanes play now as that scene |
 | Ctrl+D | score from `gen` | write the lane around the cursor anew |
+| Ctrl+A | score | keep the lane around the cursor, or don't |
+| Ctrl+X | score from `gen` | new lanes for all that aren't kept |
+| Ctrl+Y, Ctrl+V | score | I like it, I don't |
+| Ctrl+T | score | throw the lane's group into the delay |
+| Ctrl+F | score | a fill up to the next bar |
 | Ctrl+P, Ctrl+N | score | the version played before, or after, this one |
 | Ctrl+Z | everywhere | undo (up to 30 steps) |
 | Ctrl+Up, Ctrl+Down ¹ | score | to the lane above or below |
@@ -436,8 +589,9 @@ The keyboard itself handles these, in any program:
 | Alt+Space | next brightness of the keyboard light |
 | Alt+B | battery level: the LED blinks once (under 33%), twice (under 66%) or three times |
 
-A hold key takes effect about 0.4 s after you press it or let go, because the
-whole score is sent again. Undo can't be undone; Ctrl+P may still have the text.
+Ctrl+1 to 9 take effect after about 0.1 s. A solo of a lane that is muted, a lane that
+was already muted when you played the score, and any of these while a song plays take 0.2
+to 0.3 s, because the whole score is sent again. Undo can't be undone; Ctrl+P may still have the text.
 
 ### Keyboard firmware
 

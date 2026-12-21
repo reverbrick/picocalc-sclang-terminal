@@ -1,7 +1,7 @@
 // picoterm on the Brick: server setup and the serial bridge, inside the
 // picoterm sclang daemon (started by picoterm.sh, stdout -> /tmp/picoterm/sclang.log).
 //
-// The bridge reads frames from the PicoCalc on /dev/ttyUSB0 (CH340), evaluates
+// The bridge reads frames from the PicoCalc on /dev/ttyUSB* (CH340), evaluates
 // code blocks the way sclang's terminal does, and forwards sclang's output by
 // following its own log file. Protocol: PROTOCOL.md. Stop-all (CmdPeriod)
 // empties every TempoClock's queue, so the bridge's routine is restarted after
@@ -39,6 +39,8 @@ say = { |msg| ("[picoterm] " ++ msg).postln };
 
 open = {
 	if(port.notNil) { try { port.close } };
+	// after a replug the calc may have another number: the newest one is it
+	dev = "/dev/ttyUSB*".pathMatch.sort.last ? dev;
 	port = try { SerialPort(dev, 115200, crtscts: false) } { nil };
 	lastOpen = Main.elapsedTime;
 	port.notNil
@@ -85,6 +87,8 @@ handle = { |f|
 		// a Strudel score goes to rustel (rustel.scd), the rest to sclang
 		if((~rsTake !? { ~rsTake.(body) }) != true) { evalCode.(body) };
 	}
+	// Tab after open or gen (calc 0.18): the line so far, to complete (mini.scd)
+	{ kind == $Q } { { ~ptmComplete !? { ~ptmComplete.(body) } }.defer }
 	{ kind == $B } { up = false; say.("link down: picoterm ended") }
 	// a piece saved from the calc's piece view: "name\nline\nline..."
 	{ kind == $W } { if(~ptmSave.notNil) { { ~ptmSave.(body) }.defer } { say.("can't save: mini isn't loaded") } };
@@ -165,7 +169,9 @@ runTask = {
 		loop {
 			ticks = ticks + 1;
 			if(paused.not) {
-				try { pollSerial.() } { |e| e.reportError; port = nil };
+				try { pollSerial.() } { |e|
+					// unplugged. Closed, so that the calc gets the same name again
+					say.("the calc was unplugged"); try { port.close }; port = nil };
 				if(~rsPoll.notNil) { try { ~rsPoll.value } { |e| e.reportError } };
 				try { pollLog.(); pump.() } { |e| e.reportError };
 			};
@@ -267,6 +273,12 @@ upload = { |path, run = true|
 	slider: { |nth, old, new| queue.add("V" ++ nth ++ " " ++ old ++ " " ++ new) },
 	// what was just opened isn't in its file (calc 0.14)
 	unsaved: { queue.add("M") },
+	// `tempo 130`: put it into the text of the score, if that names a tempo (calc 0.17)
+	// from BrickCollider: a scene key (1 to 4), and the n-th line that starts with `pre` in a new
+	// version; without such a line it goes to the end (calc 0.17)
+	scene: { |n| queue.add("K" ++ n) },
+	setLine: { |n, pre, line| queue.add("Y" ++ n ++ " " ++ pre.size ++ " " ++ clean.(line).keep(116)) },
+	tempo: { |bpm| queue.add("N" ++ bpm) },
 	// put these lines in place of n lines of the score, from line j on (calc 0.14)
 	lane: { |j, n, lines| queue.add("R" ++ [j, n, lines.size].join(" ")); lines.do { |l| queue.add("I" ++ clean.(l).keep(200)) } },
 	// nothing waits to be sent to the calc
