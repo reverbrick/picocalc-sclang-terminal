@@ -87,6 +87,8 @@ handle = { |f|
 		// a Strudel score goes to rustel (rustel.scd), the rest to sclang
 		if((~rsTake !? { ~rsTake.(body) }) != true) { evalCode.(body) };
 	}
+	// Tab after open or gen (calc 0.18): the line so far, to complete (mini.scd)
+	{ kind == $Q } { { ~ptmComplete !? { ~ptmComplete.(body) } }.defer }
 	{ kind == $B } { up = false; say.("link down: picoterm ended") }
 	// a piece saved from the calc's piece view: "name\nline\nline..."
 	{ kind == $W } { if(~ptmSave.notNil) { { ~ptmSave.(body) }.defer } { say.("can't save: mini isn't loaded") } };

@@ -7,6 +7,7 @@
 #   rustel.sh stop     stop, letting the tail ring out
 #   rustel.sh kill     stop now
 #   rustel.sh fade     let this one ring on while another starts; endfade quits it
+#   rustel.sh stale    exit 0 if recordings were sent (study push) since it started
 #   rustel.sh status
 # Messages are appended to $D/log, note events to $D/ui (JSON lines, see rustel's
 # docs/integrations.md). rustel.scd reads both, and empties them when they get big.
@@ -59,6 +60,8 @@ start)
   fi
   export RUSTEL_ORBIT_OUTPUTS=$3
   echo $F > $D/folder
+  # rustel reads samples once: remember which recordings it got ($OWN/.changed is new after each push)
+  cat $OWN/.changed > $D/seen 2>/dev/null || : > $D/seen
   # it watches a link to the score, so that `fade` can leave it the text it has
   [ -f $D/link.old ] && O=$(cat $D/link.old) || O=
   N=$D/a.strudel; [ "$N" = "$O" ] && N=$D/b.strudel
@@ -88,6 +91,7 @@ endfade)
   i=0; while kill -INT "$P" 2>/dev/null && [ $i -lt 5 ]; do usleep 150000; i=$((i+1)); done
   L=$(cat $D/link.old 2>/dev/null); rm -f "$L" $D/link.old; exit 0 ;;
 inputs) N=$(inputs); echo "${N:-0}" ;;   # for rustel.scd
+stale) alive && [ "$(cat $OWN/.changed 2>/dev/null)" != "$(cat $D/seen 2>/dev/null)" ] ;;
 status) if alive; then echo "rustel running"; else echo "rustel stopped"; fi ;;
 *) sed -n 2,12p "$0"; exit 1 ;;
 esac

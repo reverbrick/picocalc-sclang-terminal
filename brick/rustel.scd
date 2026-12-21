@@ -29,7 +29,7 @@ var lastLine, field, tick = 0;
 // the score rustel was given: its SHA-256 and where its lines start
 var rev, starts, texts, offset, lastDev = 0, pending = List.new, litAt = 0, lightUp, base94;
 // another song fades the one before: seconds, the number of the last fade, is one on?
-var fadeSecs = 4, fades = 0, fadeFrom = 0, fading = false, fadeOld, startFade, endFade, usesOwn, own = "/mnt/SDCARD/picoterm/own";
+var fadeSecs = 4, fades = 0, fadeFrom = 0, fading = false, same = false, fadeOld, startFade, endFade, usesOwn, own = "/mnt/SDCARD/picoterm/own";
 var baseName, run, play, playText, show, shorten, err, failed = false;
 var ended, ctl, ctlPath = dir +/+ "ctl", hasIn, node = 2801, amp;
 var layout, wanted = Dictionary.new, askedAt = 0, waiting = false, serial = 0, slidersPath = "/tmp/picoterm/sliders";
@@ -57,7 +57,7 @@ var showParts, pollParts, partsHead, partsText, partsPath = "/tmp/picoterm/parts
 var setAt, clearFx, throwEnd = [0, 0, 0, 0], fillEnd = 0, fillKind = 0;
 // the mixer settings in the score: mix: what ~rsSong.parseMix found, name: the score's,
 // scene: the one that plays by hand, next: [bar, scene] that is to come, text: as written last
-var mix, pollMix, mixSerial = 0, mixPath = "/tmp/picoterm/mix";
+var mix, pollMix, mixSerial = 0, mixPath = "/tmp/picoterm/mix", mixWas = false;   // mixWas: the mixer holds settings of a score
 var sync, align = \off, seen = 0, phase, sentTempo, sentTempoAt = -10, lead = -0.008, busy, pollTempo, restartAt = 0;
 // rustel's notes sound this much later than its reports say, next to scsynth's (measured on
 // a recording: 18.5 ms earlier)
@@ -116,21 +116,24 @@ usesOwn = { |lines|
 // let the old one ring to its end, and the new one be silent until its next round. So the
 // old player plays on in pair 3, losing its low end, while a new one starts. At bar 0 of that
 // the old one stops and its last beat echoes away. The new one stays out of pair 3 until then
-fadeOld = {
+fadeOld = { |reload = false|
 	if(fading) { (script ++ " endfade").systemCmd };   // the one before that: gone now
 	if(nIn >= 8) {
 		16.do { |o| ctl.("\"kind\":\"orbit_output\",\"orbit\":" ++ o ++ ",\"pair\":3") };
 		fading = true; fades = fades + 1;
 		(script ++ " fade").systemCmd;
-		s.sendMsg("/n_set", node, \old, 1, \sweep, 1, \beat, (0.25 / (seenCps ? 0.5)).clip(0.2, 1));
+		// a reload: the same song, so the old one stays whole until the new one starts, then hands over at once
+		same = reload; s.sendMsg("/n_set", node, \hand, 0, \old, 1, \sweep, if(reload) { 0 } { 1 }, \beat, (0.25 / (seenCps ? 0.5)).clip(0.2, 1));
+		if(reload) { SystemClock.sched(0.15, { s.sendMsg("/n_set", node, \hand, 1); nil }) };
 		{ |nr| SystemClock.sched(12, { { startFade.(nr) }.defer; nil }) }.(fades);   // if the new one doesn't play
 	} { (script ++ " kill").systemCmd };
+	mixWas = mixWas or: { mix.notNil and: { mix[\reset] != true } and: { mix[\used] or: { mix[\was] == true } } };   // the next song has to undo them
 	refire = false; song = nil; plan = nil; mix = nil; moved.clear; held.clear; pending.clear; ids = nil;
 };
 startFade = { |nr, wait = 0|
 	if(fading and: { nr == fades } and: { fadeFrom != nr }) {
 		fadeFrom = nr;
-		SystemClock.sched(wait, { if(fading and: { nr == fades }) { s.sendMsg("/n_set", node, \old, 0, \t_drop, 1) }; nil });
+		SystemClock.sched(wait, { if(fading and: { nr == fades }) { if(same.not) { s.sendMsg("/n_set", node, \old, 0, \t_drop, 1) } }; nil });
 		SystemClock.sched(wait + fadeSecs + 0.3, { { endFade.(nr) }.defer; nil });
 	}
 };
@@ -138,7 +141,7 @@ endFade = { |nr|
 	if(fading and: { nr == fades }) {
 		fading = false;
 		(script ++ " endfade").systemCmd;
-		s.sendMsg("/n_set", node, \old, 1, \sweep, 0);
+		s.sendMsg("/n_set", node, \old, 1, \sweep, 0, \hand, 0);
 		if(nIn >= 8 and: { File.exists(dir +/+ "pid") }) { route.().do { |g, o| ctl.("\"kind\":\"orbit_output\",\"orbit\":" ++ o ++ ",\"pair\":" ++ g) } };
 	}
 };
@@ -167,8 +170,11 @@ onPhrase = { |lines, how, want, old, cyc, bar|
 	}
 };
 playText = { |lines, how|
-	var other = if([\play, \scene].includes(how) and: { mix.notNil } and: { mix[\name] != ~rsOnCalc } and: { File.exists(dir +/+ "pid") }) {
-		if(usesOwn.(lines) or: { texts.notNil and: { usesOwn.(texts) } }) { fadeOld.() }
+	var other = if([\play, \scene].includes(how) and: { File.exists(dir +/+ "pid") }) {
+		if(mix.notNil and: { mix[\name] != ~rsOnCalc } and: { usesOwn.(lines) or: { texts.notNil and: { usesOwn.(texts) } } }) { fadeOld.() } {
+			// F5 after new recordings were sent: rustel has old copies, so a new one starts and the old one fades, as between songs
+			if(how == \play and: { usesOwn.(lines) } and: { (script ++ " stale").systemCmd == 0 }) { "-> new recordings".postln; fadeOld.(true) }
+		}
 	};
 	var running = File.exists(dir +/+ "pid"), new = ~rsLanes.parseLanes(lines), want = ~rsLanes.whichPlay(new), cyc = barNow.(), bar, old;
 	var x = ~rsSong.parseSong(lines, new.size), same, start, hold, full, was = rev, fresh = running.not, found;
@@ -221,6 +227,11 @@ playText = { |lines, how|
 	found[\used] = found[\base].notEmpty or: { [\a, \b, \c, \d].any { |k| found[k].notNil } }
 		or: { x.notNil and: { x[\moves].any { |m| ~rsSong.isMixer(m[\name]) } } };
 	mix !? { found[\scene] = mix[\scene]; found[\text] = mix[\text]; found[\was] = mix[\used] or: { mix[\was] == true } };
+	// another song that names no settings, after one that did: one setting at its default makes
+	// the mixer set everything else back too (the echo of the last song, knobs turned by hand)
+	if((mix.isNil or: { mix[\name] != ~rsOnCalc }) and: { found[\used].not } and: { mixWas or: { found[\was] == true } }) {
+		found[\base] = List[["low_cut", "0"]]; found[\used] = true; found[\reset] = true; mixWas = false } {
+		if(found[\used]) { mixWas = true } };
 	if([\play, \scene].includes(how)) {
 		found[\next] = [if(running) { bar } { nil } ? 0, [\a, \b, \c, \d].detect { |k| found[\scenes][k] == want.asArray }] };
 	mix = found;
@@ -1031,14 +1042,17 @@ nIn = (script ++ " inputs").unixCmdGetStdOut.stripWhiteSpace.asInteger;
 hasIn = nIn >= 2;
 amp = { |x| if(hasIn) { s.sendMsg("/n_set", node, \amp, x) } };
 if(hasIn) {
-	SynthDef(\ptm_rustel, { |amp = 1, old = 1, sweep = 0, beat = 0.5, t_drop = 0|   // all but amp: pair 3, while a song leaves
+	SynthDef(\ptm_rustel, { |amp = 1, old = 1, sweep = 0, beat = 0.5, t_drop = 0, hand = 0|   // all but amp: pair 3, while a song leaves
+		// hand: a reload of the same song. The old one stays whole until the new one (pairs 0-2) is heard, then goes in 80 ms
+		var raw = (nIn div: 2).min(4).collect { |g| In.ar(2 + (2 * g), 2) };
+		var heard = SetResetFF.kr((Amplitude.kr(raw.keep(3).sum.sum, 0.001, 0.1) > 0.01) * hand, 1 - hand);
 		var leave = { |x|
 			var thin = HPF.ar(x, EnvGen.kr(Env([20, 350, 20], [3, 0.1], \exp, 1), sweep)), on = Lag.kr(sweep, 0.05);
 			// the last beat once more, and its echoes
 			var last = DelayC.ar(thin, 1, beat) * EnvGen.ar(Env([0, 1, 1, 0], [0.005, 1, 0.02]), t_drop, timeScale: beat * 0.97);
-			(((x * (1 - on)) + (thin * on)) * Lag.kr(old, 0.02)) + (LPF.ar(CombC.ar(last, 1, beat * 0.75, 3), 5000) * 0.6 * on)
+			(((x * (1 - on)) + (thin * on)) * Lag.kr(old, 0.02) * (1 - Lag.kr(heard, 0.08))) + (LPF.ar(CombC.ar(last, 1, beat * 0.75, 3), 5000) * 0.6 * on)
 		};
-		var ins = (nIn div: 2).min(4).collect { |g| var x = In.ar(2 + (2 * g), 2); if(g == 3) { leave.(x) } { x } } * Lag.kr(amp, 0.005);
+		var ins = raw.collect { |x, g| if(g == 3) { leave.(x) } { x } } * Lag.kr(amp, 0.005);
 		Out.ar(0, ins.sum);
 		if(nIn >= 8) { ins.do { |x, g| Out.ar(1012 + (2 * g), x) } };
 	}).send(s);

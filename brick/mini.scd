@@ -398,16 +398,23 @@ parseLine = { |line|
 		var names = readPiece.().select { |l| l.beginsWith("scene ") }.collect { |l| l.split($ ).reject(_.isEmpty)[1] };
 		names.join(" ").postln; "piece " ++ ~ptmPiece ++ ": " ++ names.size ++ " scenes"
 	}
-	{ w == "open" or: { w == "piece" and: { rest.notEmpty } } } { if(rest.isEmpty) { err.("open NAME") } { ~ptmOpen.(rest[0]) } }
+	{ w == "open" or: { w == "piece" and: { rest.notEmpty } } } {
+		var n = rest[0];
+		// a number from the last `pieces`, unless a file has that name
+		if(n.notNil and: { n.every(_.isDecDigit) } and: { ~ptmListed.notNil } and: { hasFile.(n, ".txt").not } and: { hasFile.(n, ".strudel").not }) {
+			n = ~ptmListed[n.asInteger - 1] ?? { err.("open " ++ rest[0] ++ ": the last list has " ++ ~ptmListed.size); nil } };
+		case { rest.isEmpty } { err.("open NAME, or pieces for the list") } { n.isNil } { "error" } { ~ptmOpen.(n) }
+	}
 	{ w == "piece" } { "piece " ++ ~ptmPiece }
 	{ w == "pieces" } {
-		var of = { |ext| PathName(piecesDir).files.select { |p| p.extension == ext }.collect(_.fileNameWithoutExtension).sort };
-		var pieces = of.("txt"), scores = if(~rsOpen.notNil) { of.("strudel") } { [] };
-		if(scores.notEmpty) {
-			// a piece of the same name comes first in `open`: then the score needs its ending
-			("scores: " ++ scores.collect { |n| if(pieces.includesEqual(n)) { n ++ ".strudel" } { n } }.join(" ")).postln
-		};
-		("pieces: " ++ pieces.join(" ")).postln; "open NAME"
+		// newest first, numbered (open 3), only those with WORD in the name; lines as wide as the screen
+		var all = ~ptmNames.(), names = if(rest.isEmpty) { all } { all.select { |n| n.toLower.contains(rest[0].toLower) } }, line = "";
+		~ptmListed = names;
+		names.keep(60).do { |n, i| var x = (i + 1).asString ++ " " ++ n;
+			if(line.size + x.size + 2 > 50) { line.postln; line = "" }; line = if(line.isEmpty) { x } { line ++ "  " ++ x } };
+		if(line.notEmpty) { line.postln };
+		if(names.size > 60) { ("... " ++ (names.size - 60) ++ " more: pieces WORD shows those with WORD").postln };
+		names.size.asString ++ " of " ++ all.size ++ ": open NUMBER or open NAME (Tab completes)"
 	}
 	{ w == "recent" } { if(~rsRecent.isNil) { err.("recent needs rustel on the Brick") } { ~rsRecent.(rest[0]) } }
 	{ w == "throw" } { if(~rsThrow.isNil) { err.("throw needs rustel on the Brick") } { ~rsThrow.(rest[0]) } }
@@ -497,6 +504,7 @@ help = (
 		"  _drive _fx               0 to 1",
 		"delay_time d8th  delay_fb  delay_mix",
 		"delay_drive  delay_wow     tape echo",
+		"delay_fine   time between the notes (.5 exact)",
 		"glue                       0 to 1",
 		"reverb  rev_size  synth_duck",
 		"mod1_dest synth_filt  mod1_rate .1",
@@ -591,6 +599,40 @@ keepScene = { |name|
 		logLine.("open " ++ name);
 		"open " ++ name ++ ": " ++ lines.size ++ " lines"
 	}
+};
+// scores and pieces, newest first, each name once
+~ptmNames = {
+	var files = PathName(piecesDir).files.select { |p| ["strudel", "txt"].includesEqual(p.extension) }, out = List.new;
+	files.sort { |a, b| File.mtime(a.fullPath) > File.mtime(b.fullPath) }.do { |p| var n = p.fileNameWithoutExtension; if(out.includesEqual(n).not) { out.add(n) } };
+	out.asArray
+};
+// Tab on the calc after open or gen (a Q frame): one name that fits fills the line, several
+// fill in what they share and are shown (at most 5 lines)
+~ptmComplete = { |line|
+	var words = line.split($ ).reject(_.isEmpty), cmd = words[0] ? "", pre, lead, pool, hits, common, out, shown = "", n = 0;
+	if(words.size > 1 and: { line.endsWith(" ").not }) { pre = words.last; lead = words.drop(-1) } { pre = ""; lead = words };
+	pool = case
+	{ cmd == "open" and: { lead.size == 1 } } { ~ptmNames.() }
+	{ cmd == "gen" and: { lead.size == 1 } } { ["song", "same"] ++ (~genStyles ? []).collect(_.asString) }
+	{ cmd == "gen" and: { lead == ["gen", "song"] } } { (~genStyles ? []).collect(_.asString) }
+	{ nil };
+	if(pool.notNil) {
+		hits = if(pre.isEmpty) { pool } { pool.select { |x| x.toLower.beginsWith(pre.toLower) } };   // beginsWith("") is false
+		if(hits.isEmpty) { hits = pool.select { |x| x.toLower.contains(pre.toLower) } };
+		case
+		{ hits.isEmpty } { ("no name with " ++ pre).postln }
+		{ hits.size == 1 } { out = (lead ++ [hits[0]]).join(" ") ++ if(cmd == "gen") { " " } { "" } }
+		{
+			common = hits[0];
+			hits.do { |x| while { common.notEmpty and: { x.toLower.beginsWith(common.toLower).not } } { common = common.drop(-1) } };
+			if(common.size > pre.size) { out = (lead ++ [common]).join(" ") };
+			hits.do { |x| if(n < 5) { if(shown.size + x.size + 2 > 50) { shown.postln; shown = ""; n = n + 1 }; shown = if(shown.isEmpty) { x } { shown ++ "  " ++ x } } };
+			if(n < 5 and: { shown.notEmpty }) { shown.postln };
+			if(hits.size > 25) { ("" ++ hits.size ++ " fit: type more letters").postln };
+		};
+		if(out.notNil and: { ~pt.notNil }) { ~pt[\edit].([out]) };
+	};
+	nil
 };
 // a piece saved from the calc: "name\nline\nline..."
 ~ptmSave = { |body|

@@ -3,7 +3,7 @@
 ' mainboard USB-C (CH340 -> COM1 GP0/GP1); see PROTOCOL.md for framing.
 OPTION EXPLICIT
 OPTION DEFAULT INTEGER
-CONST VER$ = "0.17"
+CONST VER$ = "0.18"
 ' 1 = like an amber monitor, 0 = colours
 CONST AMBER = 1
 CONST COLS = 40, FH = 12
@@ -303,7 +303,11 @@ SUB HandleKey(c)
     CASE 127
       DelFwd
     CASE 9
-      InsText "  "
+      IF LCNT = 1 AND WantsTab(L$(0)) THEN
+        PRINT CHR$(RS); "Q"; L$(0); CHR$(US)
+      ELSE
+        InsText "  "
+      ENDIF
     CASE 27
       ClearInput
     CASE 3
@@ -1371,8 +1375,12 @@ FUNCTION PromptKey(c)
     CASE 27
       PromptOn 0
     CASE 9
-      ' back to the score, on to its next number
-      PromptOn 0 : PromptKey = 0
+      IF WantsTab(Q$) THEN
+        PRINT CHR$(RS); "Q"; Q$; CHR$(US)
+      ELSE
+        ' back to the score, on to its next number
+        PromptOn 0 : PromptKey = 0
+      ENDIF
     CASE 13, K_CENT
       PromptSend
     CASE 8
@@ -1412,6 +1420,14 @@ FUNCTION PromptKey(c)
       PromptKey = 0
   END SELECT
   QDIRTY = 1
+END FUNCTION
+
+' Tab after open or gen asks the Brick to complete the name (a Q frame); it answers with
+' the line (E) and, if several fit, their names
+FUNCTION WantsTab(s$)
+  LOCAL w$
+  w$ = FIELD$(s$, 1, " ")
+  WantsTab = (w$ = "open" OR w$ = "gen")
 END FUNCTION
 
 ' earlier commands; blocks of several lines don't fit here
